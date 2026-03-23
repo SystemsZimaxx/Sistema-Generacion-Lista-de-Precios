@@ -20,6 +20,10 @@ from app.firebase_admin_config import (
     set_user_role,
 )
 
+from app.firebase_admin_config import set_user_role
+
+set_user_role("N706GcVihVV0QWvGYuzMiuYzcX22", "admin")
+
 app = FastAPI(title="Price List System")
 
 app.add_middleware(

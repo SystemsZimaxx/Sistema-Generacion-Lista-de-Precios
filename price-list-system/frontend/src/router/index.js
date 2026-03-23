@@ -1,9 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
+import SettingsView from '../views/SettingsView.vue'
 import { getCurrentUser, watchAuthState } from '../services/authService'
-import { SettingsView } from '../views/SettingsView.vue'
-
+import { fetchCurrentUser } from '../services/apiService'
 
 const routes = [
   {
@@ -27,7 +27,7 @@ const routes = [
     name: 'settings',
     component: SettingsView,
     meta: { requiresAuth: true, requiresAdmin: true },
-  }
+  },
 ]
 
 const router = createRouter({
@@ -57,6 +57,20 @@ router.beforeEach(async (to, from, next) => {
   if (to.meta.requiresGuest && user) {
     next('/dashboard')
     return
+  }
+
+  if (to.meta.requiresAdmin) {
+    try {
+      const me = await fetchCurrentUser()
+
+      if (me.role !== 'admin') {
+        next('/dashboard')
+        return
+      }
+    } catch (error) {
+      next('/dashboard')
+      return
+    }
   }
 
   next()

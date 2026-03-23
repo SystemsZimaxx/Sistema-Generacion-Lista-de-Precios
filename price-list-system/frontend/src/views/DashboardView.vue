@@ -35,13 +35,13 @@
           </svg>
           Actividad
         </a>
-        <a href="#" class="nav-item">
+        <router-link v-if="isAdmin" to="/settings" class="nav-item">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
           Configuracion
-        </a>
+        </router-link>
       </nav>
 
       <div class="sidebar-footer">
@@ -294,6 +294,10 @@
             <div v-else class="empty-state">
               No hay actividad reciente todavía.
             </div>
+
+            <div class="user-chip" v-if="currentUser">
+              {{ currentUser.email }} · {{ currentUser.role }}
+            </div>
           </div>
       </div>
     </main>
@@ -303,9 +307,8 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchLists, generateList } from '../services/apiService'
+import { fetchLists, generateList, fetchCurrentUser} from '../services/apiService'
 import { logoutUser, getCurrentUser } from '../services/authService'
-import { fetchCurrentUser } from '../services/apiService'
 
 const router = useRouter()
 
@@ -404,13 +407,6 @@ const addHistoryItem = (data) => {
   saveGenerationHistory()
 }
 
-onMounted(() => {
-  const user = getCurrentUser()
-  userEmail.value = user?.email || ''
-  loadLists()
-  loadGenerationHistory()
-})
-
 onMounted(async () => {
   const user = getCurrentUser()
   userEmail.value = user?.email || ''
@@ -419,6 +415,7 @@ onMounted(async () => {
     const me = await fetchCurrentUser()
     currentUser.value = me
     isAdmin.value = me.role === 'admin'
+    userEmail.value = me.email || userEmail.value
   } catch (error) {
     errorMessage.value = error.message || 'No se pudo cargar el perfil'
   }
