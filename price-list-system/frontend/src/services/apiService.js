@@ -1,0 +1,141 @@
+import { getIdToken } from './authService'
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
+
+export async function fetchLists() {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/lists`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json().catch(() => ({}))
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudieron cargar las listas')
+  }
+
+  return data
+}
+
+export async function generateList(listName) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/generate-list`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      list_name: listName,
+    }),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo generar la lista')
+  }
+
+  return data
+}
+
+export async function fetchCurrentUser() {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/me`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo cargar el usuario actual')
+  }
+
+  return data
+}
+
+export async function fetchAdminUsers() {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/users`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudieron cargar los usuarios')
+  }
+
+  return data
+}
+
+export async function createAdminUser(payload) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/users`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo crear el usuario')
+  }
+
+  return data
+}
+
+export async function deleteAdminUser(uid) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/users/${uid}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo eliminar el usuario')
+  }
+
+  return data
+}
+
+export async function updateAdminUserRole(uid, role) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/users/${uid}/role`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ role }),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo actualizar el rol')
+  }
+
+  return data
+}

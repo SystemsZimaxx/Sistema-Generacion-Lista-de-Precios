@@ -1,122 +1,182 @@
 from fastapi import FastAPI, HTTPException
-from app.sellercloud import get_token, get_all_products, get_products
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import os
+
+from app.lists_config import LISTS as PRICE_LISTS
+from app.sellercloud import get_token, get_all_products
 from app.pricing import calculate_price
 from app.excel import generate_excel
-from app.lists_config import LISTS
+from app.storage import STORAGE_MODE
+from fastapi import FastAPI, HTTPException, Depends
+from app.auth import verify_firebase_token
+from fastapi import FastAPI, HTTPException, Depends
+from pydantic import BaseModel, EmailStr
+from app.auth import verify_firebase_token, require_admin
+from app.firebase_admin_config import (
+    list_all_users,
+    create_firebase_user,
+    delete_firebase_user,
+    set_user_role,
+)
 
-app = FastAPI()
+app = FastAPI(title="Price List System")
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-@app.get("/")
-def root():
-    return {"message": "API funcionando"}
+class GenerateListRequest(BaseModel):
+    list_name: str
 
+class CreateUserRequest(BaseModel):
+    email: EmailStr
+    password: str
+    role: str
 
-@app.get("/test-fast")
-def test_fast():
-    token = get_token()
-    products = get_products(token)
+class UpdateUserRoleRequest(BaseModel):
+    role: str
 
-    results = []
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
-    for p in products:
-        avcost = p.get("AverageCost")
-        price = calculate_price(avcost)
-
-        results.append({
-            "sku": p.get("ID"),
-            "avcost": avcost,
-            "price": price
-        })
-
+@app.get("/lists")
+def get_lists():
     return {
-        "total": len(results),
-        "data": results[:10]
+        "lists": [item["name"] for item in PRICE_LISTS]
     }
 
+@app.post("/generate-list")
+def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_token)):
+    list_name = payload.list_name
 
-@app.get("/products")
-def products(max_pages: int = 50):
-    token = get_token()
-    products = get_all_products(token, LISTS[0]["view_id"], max_pages)
+    config = next((item for item in PRICE_LISTS if item["name"] == list_name), None)
 
-    return {
-        "total": len(products),
-        "sample": products[0] if products else None
-    }
+    if not config:
+        raise HTTPException(status_code=404, detail="List not found")
 
+    view_id = config["view_id"]
+    file_name = config["file_name"]
 
-@app.get("/test-sellercloud")
-def test_sellercloud():
-    token = get_token()
-    products = get_all_products(token, LISTS[0]["view_id"])
+    try:
+        token = get_token()
+        products = get_all_products(token, view_id=view_id, max_pages=100)
 
-    return {
-        "total": len(products),
-        "sample": products[0] if products else None
-    }
+        excel_data = []
 
+        for product in products:
+            average_cost = product.get("AverageCost")
+            price = calculate_price(average_cost)
 
-@app.get("/generate-excel/{list_name}")
-def generate_excel_file(list_name: str):
-    selected_list = next((lst for lst in LISTS if lst["file_name"] == list_name), None)
-
-    if not selected_list:
-        raise HTTPException(status_code=404, detail=f"Lista no encontrada: {list_name}")
-
-    token = get_token()
-    products = get_all_products(token, selected_list["view_id"])
-
-    results = []
-
-    for p in products:
-        avcost = p.get("AverageCost")
-        price = calculate_price(avcost)
-
-        results.append({
-            "SKU": p.get("ID"),
-            "Name": p.get("ProductName"),
-            "AVCost": avcost,
-            "Price": price
-        })
-
-    file_path = generate_excel(results, list_name)
-
-    return {
-        "message": "Excel generado",
-        "file": file_path,
-        "total_products": len(results)
-    }
-
-
-@app.get("/generate-all-lists")
-def generate_all_lists():
-    token = get_token()
-    results = []
-
-    for lst in LISTS:
-        print(f"Generando {lst['name']}...")
-
-        products = get_all_products(token, lst["view_id"])
-
-        processed = []
-        for p in products:
-            avcost = p.get("AverageCost", 0)
-            price = calculate_price(avcost)
-
-            processed.append({
-                "sku": p.get("ID"),
-                "name": p.get("ProductName"),
-                "avcost": avcost,
-                "price": price
+            excel_data.append({
+                "SKU": product.get("SKU"),
+                "ProductName": product.get("ProductName"),
+                "AverageCost": average_cost,
+                "Price": price,
             })
 
-        file_path = generate_excel(processed, lst["name"])
+        file_path = generate_excel(
+            data=excel_data,
+            file_name=file_name
+        )
 
-        results.append({
-            "list": lst["name"],
-            "file": file_path,
-            "total_products": len(processed)
+        return {
+            "success": True,
+            "list_name": list_name,
+            "file_name": os.path.basename(file_path),
+            "sharepoint_url": file_path if STORAGE_MODE == "production" else None,
+            "message": "List generated successfully"
+        }
+
+    except Exception as e:
+        error_text = str(e)
+
+        if "token" in error_text.lower() or "auth" in error_text.lower():
+            raise HTTPException(status_code=401, detail=f"Error de autenticación: {error_text}")
+        elif "sharepoint" in error_text.lower():
+            raise HTTPException(status_code=500, detail=f"Error al subir a SharePoint: {error_text}")
+        elif "sellercloud" in error_text.lower() or "productos" in error_text.lower():
+            raise HTTPException(status_code=500, detail=f"Error al consultar Sellercloud: {error_text}")
+        else:
+            raise HTTPException(status_code=500, detail=f"Error interno: {error_text}")
+
+@app.get("/me")
+def me(user=Depends(verify_firebase_token)):
+    return {
+        "uid": user.get("uid"),
+        "email": user.get("email"),
+        "role": user.get("role", "user")
+    }
+
+@app.get("/admin/users")
+def admin_list_users(user=Depends(require_admin)):
+    firebase_users = list_all_users()
+
+    result = []
+    for u in firebase_users:
+        role = "user"
+        if u.custom_claims and u.custom_claims.get("role"):
+            role = u.custom_claims.get("role")
+
+        result.append({
+            "uid": u.uid,
+            "email": u.email,
+            "disabled": u.disabled,
+            "role": role,
         })
 
-    return results
+    return {"users": result}
+
+@app.post("/admin/users")
+def admin_create_user(payload: CreateUserRequest, user=Depends(require_admin)):
+    if payload.role not in ["admin", "user"]:
+        raise HTTPException(status_code=400, detail="Invalid role")
+
+    try:
+        created_user = create_firebase_user(payload.email, payload.password)
+        set_user_role(created_user.uid, payload.role)
+
+        return {
+            "success": True,
+            "uid": created_user.uid,
+            "email": created_user.email,
+            "role": payload.role,
+            "message": "User created successfully"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/admin/users/{uid}")
+def admin_delete_user(uid: str, user=Depends(require_admin)):
+    try:
+        delete_firebase_user(uid)
+        return {
+            "success": True,
+            "message": "User deleted successfully"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.patch("/admin/users/{uid}/role")
+def admin_update_user_role(uid: str, payload: UpdateUserRoleRequest, user=Depends(require_admin)):
+    if payload.role not in ["admin", "user"]:
+        raise HTTPException(status_code=400, detail="Invalid role")
+
+    try:
+        set_user_role(uid, payload.role)
+        return {
+            "success": True,
+            "uid": uid,
+            "role": payload.role,
+            "message": "Role updated successfully"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
