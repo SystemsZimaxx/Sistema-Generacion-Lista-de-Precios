@@ -1,6 +1,17 @@
 import { getIdToken } from './authService'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
+
+const fetchWithTimeout = async (url, options = {}, timeoutMs = 15000) => {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    return await fetch(url, { ...options, signal: controller.signal })
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
 
 export async function fetchLists() {
   const token = await getIdToken()
@@ -20,7 +31,7 @@ export async function fetchLists() {
   return data
 }
 
-export async function generateList(listName) {
+export async function generateList(listName, orderSizeCode) {
   const token = await getIdToken()
 
   const response = await fetch(`${API_BASE_URL}/generate-list`, {
@@ -31,6 +42,7 @@ export async function generateList(listName) {
     },
     body: JSON.stringify({
       list_name: listName,
+      order_size_code: orderSizeCode,
     }),
   })
 
@@ -43,10 +55,10 @@ export async function generateList(listName) {
   return data
 }
 
-export async function fetchCurrentUser() {
-  const token = await getIdToken()
+export async function fetchCurrentUser(options = {}) {
+  const token = await getIdToken(Boolean(options.forceRefresh))
 
-  const response = await fetch(`${API_BASE_URL}/me`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/me`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
@@ -64,7 +76,7 @@ export async function fetchCurrentUser() {
 export async function fetchAdminUsers() {
   const token = await getIdToken()
 
-  const response = await fetch(`${API_BASE_URL}/admin/users`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/admin/users`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
@@ -82,7 +94,7 @@ export async function fetchAdminUsers() {
 export async function createAdminUser(payload) {
   const token = await getIdToken()
 
-  const response = await fetch(`${API_BASE_URL}/admin/users`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/admin/users`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -103,7 +115,7 @@ export async function createAdminUser(payload) {
 export async function deleteAdminUser(uid) {
   const token = await getIdToken()
 
-  const response = await fetch(`${API_BASE_URL}/admin/users/${uid}`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/admin/users/${uid}`, {
     method: 'DELETE',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -122,7 +134,7 @@ export async function deleteAdminUser(uid) {
 export async function updateAdminUserRole(uid, role) {
   const token = await getIdToken()
 
-  const response = await fetch(`${API_BASE_URL}/admin/users/${uid}/role`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/admin/users/${uid}/role`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',

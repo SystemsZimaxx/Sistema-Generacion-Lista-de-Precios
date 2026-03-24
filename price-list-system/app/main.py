@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import os
@@ -8,10 +8,6 @@ from app.sellercloud import get_token, get_all_products
 from app.pricing import calculate_price
 from app.excel import generate_excel
 from app.storage import STORAGE_MODE
-from fastapi import FastAPI, HTTPException, Depends
-from app.auth import verify_firebase_token
-from fastapi import FastAPI, HTTPException, Depends
-from pydantic import BaseModel, EmailStr
 from app.auth import verify_firebase_token, require_admin
 from app.firebase_admin_config import (
     list_all_users,
@@ -19,10 +15,6 @@ from app.firebase_admin_config import (
     delete_firebase_user,
     set_user_role,
 )
-
-from app.firebase_admin_config import set_user_role
-
-set_user_role("N706GcVihVV0QWvGYuzMiuYzcX22", "admin")
 
 app = FastAPI(title="Price List System")
 
@@ -39,9 +31,10 @@ app.add_middleware(
 
 class GenerateListRequest(BaseModel):
     list_name: str
+    order_size_code: str
 
 class CreateUserRequest(BaseModel):
-    email: EmailStr
+    email: str
     password: str
     role: str
 
@@ -52,23 +45,57 @@ class UpdateUserRoleRequest(BaseModel):
 def health():
     return {"status": "ok"}
 
-@app.get("/lists")
-def get_lists():
+@app.get("/me")
+def me(user=Depends(verify_firebase_token)):
     return {
-        "lists": [item["name"] for item in PRICE_LISTS]
+        "uid": user.get("uid"),
+        "email": user.get("email"),
+        "role": user.get("role", "user")
+    }
+
+@app.get("/lists")
+def get_lists(user=Depends(verify_firebase_token)):
+    return {
+        "lists": [
+            {
+                "name": item["name"],
+                "code": item["code"],
+                "file_name": item["file_name"],
+                "order_sizes": [
+                    {
+                        "label": size["label"],
+                        "code": size["code"],
+                    }
+                    for size in item.get("order_sizes", [])
+                ]
+            }
+            for item in PRICE_LISTS
+        ]
     }
 
 @app.post("/generate-list")
 def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_token)):
     list_name = payload.list_name
+    order_size_code = payload.order_size_code
 
     config = next((item for item in PRICE_LISTS if item["name"] == list_name), None)
 
     if not config:
         raise HTTPException(status_code=404, detail="List not found")
 
+    order_size = next(
+        (item for item in config.get("order_sizes", []) if item["code"] == order_size_code),
+        None
+    )
+
+    if not order_size:
+        raise HTTPException(status_code=404, detail="Order size not found")
+
     view_id = config["view_id"]
     file_name = config["file_name"]
+
+    profit_below_50 = order_size["profit_below_50"]
+    profit_50_or_more = order_size["profit_50_or_more"]
 
     try:
         token = get_token()
@@ -78,7 +105,11 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
 
         for product in products:
             average_cost = product.get("AverageCost")
-            price = calculate_price(average_cost)
+            price = calculate_price(
+                average_cost,
+                profit_below_50=profit_below_50,
+                profit_50_or_more=profit_50_or_more,
+            )
 
             excel_data.append({
                 "SKU": product.get("SKU"),
@@ -95,6 +126,8 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
         return {
             "success": True,
             "list_name": list_name,
+            "order_size_code": order_size_code,
+            "order_size_label": order_size["label"],
             "file_name": os.path.basename(file_path),
             "sharepoint_url": file_path if STORAGE_MODE == "production" else None,
             "message": "List generated successfully"
@@ -111,14 +144,6 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
             raise HTTPException(status_code=500, detail=f"Error al consultar Sellercloud: {error_text}")
         else:
             raise HTTPException(status_code=500, detail=f"Error interno: {error_text}")
-
-@app.get("/me")
-def me(user=Depends(verify_firebase_token)):
-    return {
-        "uid": user.get("uid"),
-        "email": user.get("email"),
-        "role": user.get("role", "user")
-    }
 
 @app.get("/admin/users")
 def admin_list_users(user=Depends(require_admin)):

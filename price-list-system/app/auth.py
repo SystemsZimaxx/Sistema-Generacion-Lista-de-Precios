@@ -16,8 +16,8 @@ def verify_firebase_token(authorization: str = Header(None)):
     try:
         decoded_token = verify_id_token(token)
         return decoded_token
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
 
 def require_admin(user=Depends(verify_firebase_token)):
     role = user.get("role", "user")

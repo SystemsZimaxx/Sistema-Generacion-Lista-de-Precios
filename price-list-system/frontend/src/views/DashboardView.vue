@@ -35,12 +35,14 @@
           </svg>
           Actividad
         </a>
-        <router-link v-if="isAdmin" to="/settings" class="nav-item">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        <router-link to="/settings" class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7"></rect>
+            <rect x="14" y="3" width="7" height="7"></rect>
+            <rect x="14" y="14" width="7" height="7"></rect>
+            <rect x="3" y="14" width="7" height="7"></rect>
           </svg>
-          Configuracion
+          Configuración
         </router-link>
       </nav>
 
@@ -102,7 +104,7 @@
             </div>
             <div>
               <h2 class="card-title">Generar una Lista</h2>
-              <p class="card-subtitle">Selecciona la lista que deseas generar e inicia el proceso.</p>
+              <p class="card-subtitle">Selecciona la lista y el tamaño de la orden para iniciar el proceso.</p>
             </div>
           </div>
 
@@ -110,17 +112,44 @@
             <div class="input-group">
               <label for="list" class="input-label">Seleccionar lista de precios</label>
               <div class="select-wrapper">
-                <select 
-                  id="list" 
-                  v-model="selectedList" 
+                <select
+                  id="list"
+                  v-model="selectedList"
                   class="form-select"
                   :disabled="loadingLists || isProcessing"
+                  @change="handleListChange"
                 >
                   <option disabled value="">
                     {{ loadingLists ? 'Cargando listas...' : 'Elige una lista' }}
                   </option>
-                  <option v-for="list in lists" :key="list" :value="list">
-                    {{ list }}
+                  <option v-for="list in lists" :key="list.name" :value="list.name">
+                    {{ list.name }}
+                  </option>
+                </select>
+                <svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </div>
+            </div>
+
+            <div class="input-group">
+              <label for="order-size" class="input-label">Tamaño de la orden</label>
+              <div class="select-wrapper">
+                <select
+                  id="order-size"
+                  v-model="selectedOrderSizeCode"
+                  class="form-select"
+                  :disabled="!selectedList || isProcessing"
+                >
+                  <option disabled value="">
+                    {{ selectedList ? 'Elige un tamaño de orden' : 'Primero selecciona una lista' }}
+                  </option>
+                  <option
+                    v-for="size in availableOrderSizes"
+                    :key="size.code"
+                    :value="size.code"
+                  >
+                    {{ size.label }}
                   </option>
                 </select>
                 <svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -131,7 +160,7 @@
 
             <button
               class="primary-btn"
-              :disabled="isProcessing || loadingLists || !selectedList"
+              :disabled="isProcessing || loadingLists || !selectedList || !selectedOrderSizeCode"
               @click="handleGenerateList"
             >
               <svg v-if="isProcessing" class="btn-spinner" viewBox="0 0 24 24">
@@ -143,7 +172,6 @@
               {{ isProcessing ? 'Procesando...' : 'Generar Lista' }}
             </button>
 
-            <!-- Status Message -->
             <div v-if="statusMessage" class="status-message info">
               <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="10"></circle>
@@ -153,8 +181,7 @@
               <span>{{ statusMessage }}</span>
             </div>
 
-            <!-- Error Message -->
-           <div v-if="errorMessage" class="message-box error-box">
+            <div v-if="errorMessage" class="message-box error-box">
               <strong>Error:</strong> {{ errorMessage }}
             </div>
           </div>
@@ -305,15 +332,16 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchLists, generateList, fetchCurrentUser} from '../services/apiService'
+import { fetchLists, generateList, fetchCurrentUser } from '../services/apiService'
 import { logoutUser, getCurrentUser } from '../services/authService'
 
 const router = useRouter()
 
 const lists = ref([])
 const selectedList = ref('')
+const selectedOrderSizeCode = ref('')
 const loadingLists = ref(false)
 const isProcessing = ref(false)
 const statusMessage = ref('')
@@ -327,13 +355,27 @@ const HISTORY_KEY = 'price_list_generation_history'
 const currentUser = ref(null)
 const isAdmin = ref(false)
 
+const availableOrderSizes = computed(() => {
+  const selected = lists.value.find((item) => item.name === selectedList.value)
+  return selected?.order_sizes || []
+})
+
+const handleListChange = () => {
+  selectedOrderSizeCode.value = ''
+}
+
+const resolveIsAdmin = (me) => {
+  if (!me) return false
+  const role = String(me.role || '').toLowerCase()
+  return role === 'admin' || role === 'administrator' || role === 'administrador'
+}
 
 const goToLogin = async () => {
   try {
     await logoutUser()
     router.push('/login')
   } catch (error) {
-    errorMessage.value = 'Error al cerrar sesion.'
+    errorMessage.value = 'Error al cerrar sesión.'
   }
 }
 
@@ -351,6 +393,22 @@ const loadLists = async () => {
   }
 }
 
+const loadUserProfile = async () => {
+  const user = getCurrentUser()
+  userEmail.value = user?.email || ''
+
+  try {
+    const me = await fetchCurrentUser()
+    currentUser.value = me
+    isAdmin.value = resolveIsAdmin(me)
+    userEmail.value = me.email || userEmail.value
+  } catch (error) {
+    currentUser.value = null
+    isAdmin.value = false
+    errorMessage.value = error.message || 'No se pudo cargar el perfil'
+  }
+}
+
 const handleGenerateList = async () => {
   result.value = null
   errorMessage.value = ''
@@ -362,7 +420,7 @@ const handleGenerateList = async () => {
   try {
     statusMessage.value = `Generando ${selectedList.value}...`
 
-    const data = await generateList(selectedList.value)
+    const data = await generateList(selectedList.value, selectedOrderSizeCode.value)
     result.value = data
     addHistoryItem(data)
     generationTimestamp.value = new Date().toLocaleString()
@@ -394,6 +452,7 @@ const addHistoryItem = (data) => {
   const item = {
     id: Date.now(),
     list_name: selectedList.value,
+    order_size_label: data.order_size_label || selectedOrderSizeCode.value,
     file_name: data.file_name || '',
     sharepoint_url: data.sharepoint_url || '',
     generated_at: new Date().toLocaleString(),
@@ -401,27 +460,14 @@ const addHistoryItem = (data) => {
   }
 
   generationHistory.value.unshift(item)
-
   generationHistory.value = generationHistory.value.slice(0, 10)
-
   saveGenerationHistory()
 }
 
-onMounted(async () => {
-  const user = getCurrentUser()
-  userEmail.value = user?.email || ''
-
-  try {
-    const me = await fetchCurrentUser()
-    currentUser.value = me
-    isAdmin.value = me.role === 'admin'
-    userEmail.value = me.email || userEmail.value
-  } catch (error) {
-    errorMessage.value = error.message || 'No se pudo cargar el perfil'
-  }
-
+onMounted(() => {
   loadLists()
   loadGenerationHistory()
+  loadUserProfile()
 })
 </script>
 
