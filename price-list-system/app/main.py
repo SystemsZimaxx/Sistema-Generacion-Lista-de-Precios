@@ -112,15 +112,23 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
             )
 
             excel_data.append({
-                "SKU": product.get("ID"),
-                "ProductName": product.get("ProductName"),
-                "AverageCost": average_cost,
-                "Price": price,
+                "UPC": product.get("UPC"),
+                "Sku": product.get("ID"),
+                "Brand": product.get("BrandName") or product.get("Manufacturer"),
+                "Title Product": product.get("ProductName"),
+                "price": price,
+                "Type": "Available",
+                "Qty": "",
+                "Total Price": 0,
             })
+
+        user_identifier = user.get("email") or user.get("uid") or "unknown_user"
 
         file_path = generate_excel(
             data=excel_data,
-            file_name=file_name
+            file_name=file_name,
+            list_title=list_name,
+            user_identifier=user_identifier
         )
 
         return {

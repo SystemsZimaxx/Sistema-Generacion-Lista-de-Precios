@@ -34,7 +34,7 @@ def get_products(token):
     params = {
         "viewID": SELLERCLOUD_VIEW_ID,
         "pageNumber": 1,
-        "pageSize": 50
+        "pageSize": 100
     }
 
     response = requests.get(url, headers=headers, params=params)
@@ -46,7 +46,7 @@ def get_products(token):
     return data.get("Items", [])
 
 
-def get_all_products(token, view_id, max_pages: int = 50):
+def get_all_products(token, view_id, max_pages: int = 100):
     url = f"{BASE_URL}/rest/api/Catalog/GetAllByView"
 
     headers = {
@@ -62,7 +62,7 @@ def get_all_products(token, view_id, max_pages: int = 50):
         params = {
             "viewID": view_id,
             "pageNumber": page_number,
-            "pageSize": 50
+            "pageSize": 100
         }
 
         response = requests.get(url, headers=headers, params=params)

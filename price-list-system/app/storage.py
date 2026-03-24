@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime
 from app.sharepoint_graph import upload_file_to_sharepoint
 
@@ -7,9 +8,21 @@ SHAREPOINT_FOLDER = os.getenv("SHAREPOINT_FOLDER")
 PRODUCTION_TEMP_FOLDER = os.getenv("PRODUCTION_TEMP_FOLDER", "temp_exports")
 
 
-def build_file_name(file_name: str) -> str:
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-    return f"{file_name}_{timestamp}.xlsx"
+def sanitize_filename_part(value: str) -> str:
+    if not value:
+        return "unknown_user"
+
+    value = value.strip().lower()
+    value = re.sub(r"[^a-zA-Z0-9_-]+", "_", value)
+    value = re.sub(r"_+", "_", value).strip("_")
+
+    return value or "unknown_user"
+
+
+def build_file_name(file_name: str, user_identifier: str = "unknown_user") -> str:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_user = sanitize_filename_part(user_identifier)
+    return f"{file_name}_{timestamp}_{safe_user}.xlsx"
 
 
 def save_file_local(file_bytes: bytes, final_name: str) -> str:
@@ -29,8 +42,8 @@ def save_file_production(file_bytes: bytes, final_name: str) -> str:
     return upload_file_to_sharepoint(file_bytes, final_name)
 
 
-def save_file(file_bytes: bytes, file_name: str) -> str:
-    final_name = build_file_name(file_name)
+def save_file(file_bytes: bytes, file_name: str, user_identifier: str = "unknown_user") -> str:
+    final_name = build_file_name(file_name, user_identifier)
 
     if STORAGE_MODE == "local":
         return save_file_local(file_bytes, final_name)
