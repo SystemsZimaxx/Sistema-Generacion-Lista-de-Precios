@@ -112,7 +112,7 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
             )
 
             excel_data.append({
-                "SKU": product.get("SKU"),
+                "SKU": product.get("ID"),
                 "ProductName": product.get("ProductName"),
                 "AverageCost": average_cost,
                 "Price": price,
@@ -186,11 +186,39 @@ def admin_create_user(payload: CreateUserRequest, user=Depends(require_admin)):
 @app.delete("/admin/users/{uid}")
 def admin_delete_user(uid: str, user=Depends(require_admin)):
     try:
+        if uid == user.get("uid"):
+            raise HTTPException(status_code=400, detail="No puedes eliminar tu propio usuario")
+
+        firebase_users = list_all_users()
+
+        admin_users = []
+        for u in firebase_users:
+            role = "user"
+            if u.custom_claims and u.custom_claims.get("role"):
+                role = u.custom_claims.get("role")
+            if role == "admin":
+                admin_users.append(u)
+
+        target_user = next((u for u in firebase_users if u.uid == uid), None)
+
+        if not target_user:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+        target_role = "user"
+        if target_user.custom_claims and target_user.custom_claims.get("role"):
+            target_role = target_user.custom_claims.get("role")
+
+        if target_role == "admin" and len(admin_users) <= 1:
+            raise HTTPException(status_code=400, detail="No puedes eliminar al último administrador")
+
         delete_firebase_user(uid)
+
         return {
             "success": True,
             "message": "User deleted successfully"
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -200,12 +228,37 @@ def admin_update_user_role(uid: str, payload: UpdateUserRoleRequest, user=Depend
         raise HTTPException(status_code=400, detail="Invalid role")
 
     try:
+        firebase_users = list_all_users()
+
+        target_user = next((u for u in firebase_users if u.uid == uid), None)
+
+        if not target_user:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+        current_role = "user"
+        if target_user.custom_claims and target_user.custom_claims.get("role"):
+            current_role = target_user.custom_claims.get("role")
+
+        admin_users = []
+        for u in firebase_users:
+            role = "user"
+            if u.custom_claims and u.custom_claims.get("role"):
+                role = u.custom_claims.get("role")
+            if role == "admin":
+                admin_users.append(u)
+
+        if current_role == "admin" and payload.role == "user" and len(admin_users) <= 1:
+            raise HTTPException(status_code=400, detail="No puedes quitar el rol al último administrador")
+
         set_user_role(uid, payload.role)
+
         return {
             "success": True,
             "uid": uid,
             "role": payload.role,
             "message": "Role updated successfully"
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

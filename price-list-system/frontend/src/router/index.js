@@ -4,6 +4,7 @@ import DashboardView from '../views/DashboardView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import { getCurrentUser, watchAuthState } from '../services/authService'
 import { fetchCurrentUser } from '../services/apiService'
+import AllListsViews from '../views/AllListsViews.vue'
 
 const routes = [
   {
@@ -28,6 +29,12 @@ const routes = [
     component: SettingsView,
     meta: { requiresAuth: true, requiresAdmin: true },
   },
+  {
+    path: '/lists-view',
+    name: 'lists-view',
+    component: AllListsViews,
+    meta: { requiresAuth: true },
+  }
 ]
 
 const router = createRouter({
