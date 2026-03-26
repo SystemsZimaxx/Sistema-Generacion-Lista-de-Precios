@@ -140,5 +140,5 @@ def generate_excel(data, file_name="price_list", list_title="Price List", user_i
     output.seek(0)
 
     file_bytes = output.read()
-    file_path = save_file(file_bytes, file_name, user_identifier)
-    return file_path
+    file_path, final_name = save_file(file_bytes, file_name, user_identifier)
+    return file_path, final_name

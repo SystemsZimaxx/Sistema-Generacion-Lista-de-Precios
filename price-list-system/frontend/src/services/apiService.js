@@ -46,10 +46,19 @@ export async function generateList(listName, orderSizeCode) {
     }),
   })
 
-  const data = await response.json()
+  const rawText = await response.text()
+  console.log('STATUS:', response.status)
+  console.log('RAW:', rawText)
+
+  let data = null
+  try {
+    data = rawText ? JSON.parse(rawText) : null
+  } catch {
+    throw new Error(`Respuesta no válida del backend: ${rawText}`)
+  }
 
   if (!response.ok) {
-    throw new Error(data.detail || 'No se pudo generar la lista')
+    throw new Error(data?.detail || 'No se pudo generar la lista')
   }
 
   return data
@@ -149,5 +158,178 @@ export async function updateAdminUserRole(uid, role) {
     throw new Error(data.detail || 'No se pudo actualizar el rol')
   }
 
+  return data
+}
+
+export async function createAdminList(payload) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/lists`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo crear la lista')
+  }
+
+  return data
+}
+
+export async function createAdminPricingRule(payload) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/pricing-rules`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo crear la regla de pricing')
+  }
+
+  return data
+}
+
+export async function fetchAdminLists() {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/lists`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudieron cargar las listas')
+  }
+
+  return data
+}
+
+export async function fetchAdminPricingRules() {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/pricing-rules`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudieron cargar las reglas de pricing')
+  }
+
+  return data
+}
+
+export async function updateAdminList(code, payload) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/lists/${code}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo actualizar la lista')
+  }
+
+  return data
+}
+
+export async function updateAdminPricingRule(listCode, orderSizeCode, payload) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/pricing-rules/${listCode}/${orderSizeCode}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo actualizar la regla de pricing')
+  }
+
+  return data
+}
+
+export async function deleteAdminList(code) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/lists/${code}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo eliminar la lista')
+  }
+
+  return data
+}
+
+export async function deleteAdminPricingRule(listCode, orderSizeCode) {
+  const token = await getIdToken()
+
+  const response = await fetch(`${API_BASE_URL}/admin/pricing-rules/${listCode}/${orderSizeCode}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || 'No se pudo eliminar la regla de pricing')
+  }
+
+  return data
+}
+
+
+export async function fetchSellerCloudViews() {
+  const token = await getIdToken()
+  const response = await fetch(`${API_BASE_URL}/admin/sellercloud-views`, {
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  })
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(data.detail || 'Error fetching views')
+  }
   return data
 }

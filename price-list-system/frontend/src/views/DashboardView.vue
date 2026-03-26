@@ -1,7 +1,10 @@
 <template>
   <div class="dashboard-page">
+    <!-- Sidebar Overlay -->
+    <div class="sidebar-overlay" :class="{ show: isSidebarOpen }" @click="isSidebarOpen = false"></div>
+
     <!-- Sidebar -->
-    <aside class="sidebar">
+    <aside class="sidebar" :class="{ open: isSidebarOpen }">
       <div class="sidebar-header">
         <div class="sidebar-logo">
           <span class="logo-text">FCB</span>
@@ -20,7 +23,7 @@
           Panel Principal
         </a>
         <router-link to="/lists-view" class="nav-item">
-           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
             <line x1="16" y1="13" x2="8" y2="13"></line>
@@ -35,12 +38,12 @@
           </svg>
           Actividad
         </a>
-        <router-link to="/settings" class="nav-item">
+        <router-link v-if="currentUser && currentUser.role === 'admin'" to="/settings" class="nav-item">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
-          Configuración
+          Configuracion
         </router-link>
       </nav>
 
@@ -51,7 +54,7 @@
           </div>
           <div class="user-details">
             <span class="user-email">{{ userEmail }}</span>
-            <span class="user-role">Administrador</span>
+            <span class="user-role">{{ currentUser?.role || 'user' }}</span>
           </div>
         </div>
         <button class="logout-btn" @click="goToLogin">
@@ -67,10 +70,30 @@
 
     <!-- Main Content -->
     <main class="main-content">
+      <!-- Mobile Top Bar -->
+      <div class="mobile-top-bar">
+        <div class="logo-container">
+          <div class="logo-icon-small">FCB</div>
+          <span class="logo-text-small">Sistema Admin</span>
+        </div>
+        <button class="mobile-menu-btn" @click="isSidebarOpen = true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
       <!-- Header -->
       <header class="content-header">
         <div class="header-text">
-          <span class="header-badge">Herramienta Interna</span>
+          <span class="header-badge">
+            <svg class="badge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+            </svg>
+            Herramienta Interna
+          </span>
           <h1 class="header-title">Generador de Listas de Precios</h1>
           <p class="header-subtitle">
             Genera listas de precios en Excel desde Sellercloud y subalas a SharePoint.
@@ -79,12 +102,28 @@
 
         <div class="header-stats">
           <div class="stat-card">
-            <span class="stat-value">{{ lists.length }}</span>
-            <span class="stat-label">Listas Disponibles</span>
+            <div class="stat-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ lists.length }}</span>
+              <span class="stat-label">Listas Disponibles</span>
+            </div>
           </div>
           <div class="stat-card">
-            <span class="stat-value">{{ result ? '1' : '0' }}</span>
-            <span class="stat-label">Sesion Actual</span>
+            <div class="stat-icon success">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                <polyline points="22 4 12 14.01 9 11.01"></polyline>
+              </svg>
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ generationHistory.length }}</span>
+              <span class="stat-label">Generadas Hoy</span>
+            </div>
           </div>
         </div>
       </header>
@@ -102,13 +141,19 @@
             </div>
             <div>
               <h2 class="card-title">Generar una Lista</h2>
-              <p class="card-subtitle">Selecciona la lista y el tamaño de la orden para iniciar el proceso.</p>
+              <p class="card-subtitle">Selecciona la lista y el tamano de la orden para iniciar el proceso.</p>
             </div>
           </div>
 
           <div class="card-body">
             <div class="input-group">
-              <label for="list" class="input-label">Seleccionar lista de precios</label>
+              <label for="list" class="input-label">
+                <svg class="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                </svg>
+                Seleccionar lista de precios
+              </label>
               <div class="select-wrapper">
                 <select
                   id="list"
@@ -131,7 +176,14 @@
             </div>
 
             <div class="input-group">
-              <label for="order-size" class="input-label">Tamaño de la orden</label>
+              <label for="order-size" class="input-label">
+                <svg class="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                  <line x1="3" y1="9" x2="21" y2="9"></line>
+                  <line x1="9" y1="21" x2="9" y2="9"></line>
+                </svg>
+                Tamano de la orden
+              </label>
               <div class="select-wrapper">
                 <select
                   id="order-size"
@@ -140,7 +192,7 @@
                   :disabled="!selectedList || isProcessing"
                 >
                   <option disabled value="">
-                    {{ selectedList ? 'Elige un tamaño de orden' : 'Primero selecciona una lista' }}
+                    {{ selectedList ? 'Elige un tamano de orden' : 'Primero selecciona una lista' }}
                   </option>
                   <option
                     v-for="size in availableOrderSizes"
@@ -157,7 +209,7 @@
             </div>
 
             <button
-              class="primary-btn"
+              class="primary-btn generate-btn"
               :disabled="isProcessing || loadingLists || !selectedList || !selectedOrderSizeCode"
               @click="handleGenerateList"
             >
@@ -170,18 +222,28 @@
               {{ isProcessing ? 'Procesando...' : 'Generar Lista' }}
             </button>
 
-            <div v-if="statusMessage" class="status-message info">
-              <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="12" y1="16" x2="12" y2="12"></line>
-                <line x1="12" y1="8" x2="12.01" y2="8"></line>
-              </svg>
-              <span>{{ statusMessage }}</span>
-            </div>
+            <!-- Status Messages -->
+            <Transition name="fade-slide">
+              <div v-if="statusMessage" class="status-message info">
+                <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="16" x2="12" y2="12"></line>
+                  <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                </svg>
+                <span>{{ statusMessage }}</span>
+              </div>
+            </Transition>
 
-            <div v-if="errorMessage" class="message-box error-box">
-              <strong>Error:</strong> {{ errorMessage }}
-            </div>
+            <Transition name="fade-slide">
+              <div v-if="errorMessage" class="status-message error">
+                <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="15" y1="9" x2="9" y2="15"></line>
+                  <line x1="9" y1="9" x2="15" y2="15"></line>
+                </svg>
+                <span>{{ errorMessage }}</span>
+              </div>
+            </Transition>
           </div>
         </div>
 
@@ -201,27 +263,40 @@
           </div>
 
           <div class="card-body">
-                          <div v-if="generationStatus === 'processing'" class="result-panel info-box">
+            <!-- Processing State -->
+            <Transition name="fade" mode="out-in">
+              <div v-if="generationStatus === 'processing'" class="result-panel info-box" key="processing">
                 <div class="result-header">
                   <div>
                     <p class="result-kicker info">Proceso en curso</p>
                     <h3 class="result-title">Generando lista</h3>
                   </div>
-                  <span class="status-pill processing">Procesando</span>
+                  <span class="status-pill processing">
+                    <svg class="pill-spinner" viewBox="0 0 24 24">
+                      <circle class="spinner-circle" cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="3"></circle>
+                    </svg>
+                    Procesando
+                  </span>
                 </div>
-
-                <div class="empty-state small-state">
-                  Estamos generando el archivo y preparando el resultado.
+                <div class="processing-animation">
+                  <div class="processing-bar"></div>
                 </div>
+                <p class="processing-text">Estamos generando el archivo y preparando el resultado...</p>
               </div>
 
-              <div v-else-if="generationStatus === 'success' && result" class="result-panel success-box">
+              <!-- Success State -->
+              <div v-else-if="generationStatus === 'success' && result" class="result-panel success-box" key="success">
                 <div class="result-header">
                   <div>
-                    <p class="result-kicker success">Último resultado</p>
-                    <h3 class="result-title">Generación completada</h3>
+                    <p class="result-kicker success">Ultimo resultado</p>
+                    <h3 class="result-title">Generacion completada</h3>
                   </div>
-                  <span class="status-pill success">Exitoso</span>
+                  <span class="status-pill success">
+                    <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    Exitoso
+                  </span>
                 </div>
 
                 <div class="result-grid">
@@ -229,30 +304,17 @@
                     <span class="result-label">Lista seleccionada</span>
                     <span class="result-value">{{ selectedList }}</span>
                   </div>
-
                   <div class="result-card-item" v-if="result?.order_size_label">
-                    <span class="result-label">Tamaño de orden</span>
+                    <span class="result-label">Tamano de orden</span>
                     <span class="result-value">{{ result.order_size_label }}</span>
                   </div>
-
                   <div class="result-card-item" v-if="generationTimestamp">
                     <span class="result-label">Fecha y hora</span>
                     <span class="result-value">{{ generationTimestamp }}</span>
                   </div>
-
                   <div class="result-card-item">
                     <span class="result-label">Nombre del archivo</span>
                     <span class="result-value">{{ result.file_name }}</span>
-                  </div>
-
-                  <div class="result-card-item">
-                    <span class="result-label">Fecha y hora</span>
-                    <span class="result-value">{{ generationTimestamp }}</span>
-                  </div>
-
-                  <div class="result-card-item">
-                    <span class="result-label">Estado</span>
-                    <span class="result-value">Subido correctamente</span>
                   </div>
                 </div>
 
@@ -264,77 +326,125 @@
                     rel="noopener noreferrer"
                     class="result-link-btn"
                   >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                      <polyline points="15 3 21 3 21 9"></polyline>
+                      <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
                     Abrir archivo
                   </a>
                 </div>
               </div>
 
-              <div v-else-if="generationStatus === 'error'" class="result-panel error-box">
+              <!-- Error State -->
+              <div v-else-if="generationStatus === 'error'" class="result-panel error-box" key="error">
                 <div class="result-header">
                   <div>
-                    <p class="result-kicker error">Último resultado</p>
-                    <h3 class="result-title">No se pudo completar la generación</h3>
+                    <p class="result-kicker error">Ultimo resultado</p>
+                    <h3 class="result-title">No se pudo completar</h3>
                   </div>
-                  <span class="status-pill error">Error</span>
+                  <span class="status-pill error">
+                    <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                    Error
+                  </span>
                 </div>
-
-                <div class="empty-state small-state error-state">
-                  {{ errorMessage || 'Ocurrió un error durante el proceso.' }}
-                </div>
+                <p class="error-message">{{ errorMessage || 'Ocurrio un error durante el proceso.' }}</p>
               </div>
 
-              <div v-else class="empty-state">
-                No se ha generado ninguna lista todavía.
+              <!-- Empty State -->
+              <div v-else class="empty-state" key="empty">
+                <div class="empty-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                  </svg>
+                </div>
+                <p class="empty-text">No se ha generado ninguna lista todavia</p>
+                <p class="empty-hint">Selecciona una lista y tamano para comenzar.</p>
               </div>
+            </Transition>
           </div>
         </div>
 
-            <!-- History Card -->
-            <div class="card dashboard-card">
-            <div class="section-header">
-              <h2>Actividad reciente</h2>
-              <p>Últimas listas generadas en este navegador.</p>
-            </div>
-
-            <div v-if="generationHistory.length > 0" class="history-list">
-              <div
-                v-for="item in generationHistory"
-                :key="item.id"
-                class="history-item"
-              >
-                <div class="history-item-main">
-                  <div class="history-top-row">
-                    <span class="history-list-name">{{ item.list_name }}</span>
-                    <span class="history-status">{{ item.status }}</span>
-                  </div>
-
-                  <div class="history-meta">
-                    <span>{{ item.file_name }}</span>
-                    <span>{{ item.generated_at }}</span>
-                    <span>{{ item.order_size_label }}</span>
-                  </div>
-                </div>
-
-                <a
-                  v-if="item.sharepoint_url"
-                  :href="item.sharepoint_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="history-link-btn"
-                >
-                  Abrir
-                </a>
+        <!-- History Card -->
+        <div class="card history-card full-width">
+          <div class="section-header">
+            <div class="section-title-row">
+              <div class="section-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
               </div>
+              <div>
+                <h2>Actividad reciente</h2>
+                <p>Ultimas listas generadas en este navegador.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-body">
+            <div v-if="generationHistory.length > 0" class="history-list">
+              <TransitionGroup name="list">
+                <div
+                  v-for="item in generationHistory"
+                  :key="item.id"
+                  class="history-item"
+                >
+                  <div class="history-item-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                      <polyline points="14 2 14 8 20 8"></polyline>
+                    </svg>
+                  </div>
+                  <div class="history-item-main">
+                    <div class="history-top-row">
+                      <span class="history-list-name">{{ item.list_name }}</span>
+                      <span class="history-status">{{ item.status }}</span>
+                    </div>
+                    <div class="history-meta">
+                      <span>{{ item.file_name }}</span>
+                      <span class="meta-dot">·</span>
+                      <span>{{ item.generated_at }}</span>
+                      <span class="meta-dot">·</span>
+                      <span>{{ item.order_size_label }}</span>
+                    </div>
+                  </div>
+                  <a
+                    v-if="item.sharepoint_url"
+                    :href="item.sharepoint_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="history-link-btn"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                      <polyline points="15 3 21 3 21 9"></polyline>
+                      <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
+                    Abrir
+                  </a>
+                </div>
+              </TransitionGroup>
             </div>
 
             <div v-else class="empty-state">
-              No hay actividad reciente todavía.
-            </div>
-
-            <div class="user-chip" v-if="currentUser">
-              {{ currentUser.email }} · {{ currentUser.role }}
+              <div class="empty-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+              </div>
+              <p class="empty-text">No hay actividad reciente</p>
+              <p class="empty-hint">Las listas generadas apareceran aqui.</p>
             </div>
           </div>
+        </div>
       </div>
     </main>
   </div>
@@ -347,6 +457,8 @@ import { fetchLists, generateList, fetchCurrentUser } from '../services/apiServi
 import { logoutUser, getCurrentUser } from '../services/authService'
 
 const router = useRouter()
+
+const isSidebarOpen = ref(false)
 
 const lists = ref([])
 const selectedList = ref('')
@@ -384,7 +496,7 @@ const goToLogin = async () => {
     await logoutUser()
     router.push('/login')
   } catch (error) {
-    errorMessage.value = 'Error al cerrar sesión.'
+    errorMessage.value = 'Error al cerrar sesion.'
   }
 }
 
@@ -430,6 +542,9 @@ const handleGenerateList = async () => {
     statusMessage.value = `Generando ${selectedList.value} (${selectedOrderSizeCode.value})...`
 
     const data = await generateList(selectedList.value, selectedOrderSizeCode.value)
+    if (!data) {
+      throw new Error('No se recibio una respuesta valida del servidor.')
+    }
     result.value = data
     addHistoryItem(data)
     generationTimestamp.value = new Date().toLocaleString()
@@ -437,7 +552,7 @@ const handleGenerateList = async () => {
     statusMessage.value = data.message || 'Lista generada correctamente.'
   } catch (error) {
     generationStatus.value = 'error'
-    errorMessage.value = error.message || 'Ocurrió un error al generar la lista.'
+    errorMessage.value = error.message || 'Ocurrio un error al generar la lista.'
     statusMessage.value = ''
   } finally {
     isProcessing.value = false
@@ -458,12 +573,14 @@ const saveGenerationHistory = () => {
 }
 
 const addHistoryItem = (data) => {
+  if (!data) return
+
   const item = {
     id: Date.now(),
     list_name: selectedList.value,
-    order_size_label: data.order_size_label || selectedOrderSizeCode.value,
-    file_name: data.file_name || '',
-    sharepoint_url: data.sharepoint_url || '',
+    order_size_label: data?.order_size_label || selectedOrderSizeCode.value,
+    file_name: data?.file_name || '',
+    sharepoint_url: data?.sharepoint_url || '',
     generated_at: new Date().toLocaleString(),
     status: 'Exitoso',
   }
@@ -481,807 +598,224 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* CSS Variables - Red & White Theme */
-:root {
-  --primary-red: #DC2626;
-  --primary-red-dark: #B91C1C;
-  --primary-red-light: #FEE2E2;
-  --white: #FFFFFF;
-  --gray-50: #F9FAFB;
-  --gray-100: #F3F4F6;
-  --gray-200: #E5E7EB;
-  --gray-300: #D1D5DB;
-  --gray-400: #9CA3AF;
-  --gray-500: #6B7280;
-  --gray-600: #4B5563;
-  --gray-700: #374151;
-  --gray-800: #1F2937;
-  --gray-900: #111827;
-  --success-green: #10B981;
-  --success-green-light: #D1FAE5;
-  --info-blue: #3B82F6;
-  --info-blue-light: #DBEAFE;
-}
+@import '../assets/styles/main.css';
 
-.dashboard-page {
-  min-height: 100vh;
-  display: flex;
-  background: var(--gray-50);
-}
-
-/* Sidebar */
-.sidebar {
-  width: 280px;
-  background: var(--white);
-  border-right: 1px solid var(--gray-200);
-  display: flex;
-  flex-direction: column;
-  position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  z-index: 50;
-}
-
-.sidebar-header {
-  padding: 1.5rem;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  border-bottom: 1px solid var(--gray-100);
-}
-
-.sidebar-logo {
-  width: 40px;
-  height: 40px;
-  background: linear-gradient(135deg, #DC2626 0%, #B91C1C 100%);
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.logo-text {
-  font-size: 0.875rem;
-  font-weight: 800;
-  color: var(--white);
-  letter-spacing: -0.025em;
-}
-
-.sidebar-title {
-  font-size: 1.125rem;
-  font-weight: 700;
-  color: var(--gray-900);
-  letter-spacing: -0.025em;
-}
-
-/* Navigation */
-.sidebar-nav {
-  flex: 1;
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  border-radius: 10px;
-  font-size: 0.9375rem;
-  font-weight: 500;
-  color: var(--gray-600);
-  text-decoration: none;
-  transition: all 0.15s ease;
-}
-
-.nav-item:hover {
-  background: var(--gray-100);
-  color: var(--gray-900);
-}
-
-.nav-item.active {
-  background: #FEE2E2;
-  color: #DC2626;
-}
-
-.nav-icon {
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-}
-
-/* Sidebar Footer */
-.sidebar-footer {
-  padding: 1rem;
-  border-top: 1px solid var(--gray-100);
-}
-
-.user-info {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  margin-bottom: 0.75rem;
-  background: var(--gray-50);
-  border-radius: 10px;
-}
-
-.user-avatar {
-  width: 36px;
-  height: 36px;
-  background: linear-gradient(135deg, #DC2626 0%, #B91C1C 100%);
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--white);
-}
-
-.user-details {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.user-email {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--gray-900);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.user-role {
-  font-size: 0.75rem;
-  color: var(--gray-500);
-}
-
-.logout-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--gray-600);
-  background: transparent;
-  border: 1px solid var(--gray-200);
-  border-radius: 10px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.logout-btn:hover {
-  background: #FEE2E2;
-  border-color: #FECACA;
-  color: #DC2626;
-}
-
-.logout-icon {
-  width: 18px;
-  height: 18px;
-}
-
-/* Main Content */
-.main-content {
-  flex: 1;
-  margin-left: 280px;
-  padding: 2rem;
-  min-height: 100vh;
-}
-
-/* Header */
-.content-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 2rem;
-  padding: 2rem;
-  background: var(--white);
-  border-radius: 16px;
-  border: 1px solid var(--gray-200);
+/* Dashboard-specific styles */
+.badge-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: var(--spacing-1);
 }
 
 .header-badge {
-  display: inline-block;
-  padding: 0.25rem 0.75rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #DC2626;
-  background: #FEE2E2;
-  border-radius: 9999px;
-  margin-bottom: 0.75rem;
-}
-
-.header-title {
-  font-size: 1.75rem;
-  font-weight: 700;
-  color: var(--gray-900);
-  margin-bottom: 0.5rem;
-  letter-spacing: -0.025em;
-}
-
-.header-subtitle {
-  font-size: 0.9375rem;
-  color: var(--gray-500);
-  max-width: 400px;
-  line-height: 1.5;
-}
-
-.header-stats {
-  display: flex;
-  gap: 1rem;
+  display: inline-flex;
+  align-items: center;
 }
 
 .stat-card {
-  padding: 1rem 1.5rem;
-  background: var(--gray-50);
-  border-radius: 12px;
-  text-align: center;
-  min-width: 120px;
-}
-
-.stat-value {
-  display: block;
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: #DC2626;
-}
-
-.stat-label {
-  display: block;
-  font-size: 0.75rem;
-  color: var(--gray-500);
-  margin-top: 0.25rem;
-}
-
-/* Content Grid */
-.content-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1.5rem;
-}
-
-/* Cards */
-.card {
-  background: var(--white);
-  border-radius: 16px;
-  border: 1px solid var(--gray-200);
-  overflow: hidden;
-}
-
-.card-header {
   display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-  padding: 1.5rem;
-  border-bottom: 1px solid var(--gray-100);
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-4) var(--spacing-5);
 }
 
-.card-icon {
+.stat-icon {
   width: 44px;
   height: 44px;
-  background: #FEE2E2;
-  border-radius: 12px;
+  background: var(--fcb-red-light);
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.card-icon svg {
+.stat-icon svg {
   width: 22px;
   height: 22px;
-  color: #DC2626;
+  color: var(--fcb-red);
 }
 
-.card-icon.success {
-  background: #D1FAE5;
+.stat-icon.success {
+  background: var(--success-light);
 }
 
-.card-icon.success svg {
-  color: #10B981;
+.stat-icon.success svg {
+  color: var(--success);
 }
 
-.card-title {
-  font-size: 1.125rem;
-  font-weight: 600;
-  color: var(--gray-900);
-  margin-bottom: 0.25rem;
+.stat-content {
+  display: flex;
+  flex-direction: column;
 }
 
-.card-subtitle {
-  font-size: 0.875rem;
-  color: var(--gray-500);
-}
-
-.card-body {
-  padding: 1.5rem;
-}
-
-/* Form Elements */
-.input-group {
-  margin-bottom: 1.25rem;
+.label-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: var(--spacing-2);
+  vertical-align: middle;
 }
 
 .input-label {
-  display: block;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--gray-700);
-  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: center;
 }
 
-.select-wrapper {
-  position: relative;
-}
-
-.form-select {
+.generate-btn {
   width: 100%;
-  padding: 0.875rem 2.5rem 0.875rem 1rem;
-  font-size: 0.9375rem;
-  border: 2px solid var(--gray-200);
-  border-radius: 12px;
-  background: var(--gray-50);
-  color: var(--gray-900);
-  cursor: pointer;
-  appearance: none;
-  transition: all 0.2s ease;
+  padding: var(--spacing-4);
+  font-size: var(--font-size-base);
 }
 
-.form-select:focus {
-  outline: none;
-  border-color: #DC2626;
-  background: var(--white);
-  box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.1);
+/* Processing animation */
+.processing-animation {
+  margin: var(--spacing-4) 0;
+  height: 4px;
+  background: rgba(59, 130, 246, 0.2);
+  border-radius: var(--radius-full);
+  overflow: hidden;
 }
 
-.form-select:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.processing-bar {
+  width: 40%;
+  height: 100%;
+  background: var(--info);
+  border-radius: var(--radius-full);
+  animation: processing-slide 1.5s ease-in-out infinite;
 }
 
-.select-arrow {
-  position: absolute;
-  right: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 20px;
-  height: 20px;
-  color: var(--gray-400);
-  pointer-events: none;
+@keyframes processing-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
 }
 
-/* Primary Button */
-.primary-btn {
-  width: 100%;
+.processing-text {
+  font-size: var(--font-size-sm);
+  color: var(--info-dark);
+  text-align: center;
+}
+
+.pill-spinner {
+  width: 14px;
+  height: 14px;
+  animation: spin 1s linear infinite;
+  margin-right: var(--spacing-1);
+}
+
+.pill-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: var(--spacing-1);
+}
+
+.error-message {
+  font-size: var(--font-size-sm);
+  color: var(--error-dark);
+  padding: var(--spacing-4);
+  background: rgba(239, 68, 68, 0.1);
+  border-radius: var(--radius-md);
+}
+
+/* History specific */
+.section-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+}
+
+.section-icon {
+  width: 40px;
+  height: 40px;
+  background: var(--gray-100);
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  padding: 0.875rem 1.5rem;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--white);
-  background: linear-gradient(135deg, #DC2626 0%, #B91C1C 100%);
-  border: none;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.primary-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 20px rgba(220, 38, 38, 0.35);
-}
-
-.primary-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-icon {
-  width: 18px;
-  height: 18px;
-}
-
-.btn-spinner {
-  width: 20px;
-  height: 20px;
-  animation: spin 1s linear infinite;
-}
-
-.spinner-circle {
-  stroke-dasharray: 50;
-  stroke-dashoffset: 20;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-/* Status Messages */
-.status-message {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 1rem;
-  margin-top: 1rem;
-  border-radius: 12px;
-  font-size: 0.875rem;
-}
-
-.status-message.info {
-  background: #DBEAFE;
-  border: 1px solid #BFDBFE;
-  color: #1D4ED8;
-}
-
-.status-message.error {
-  background: #FEE2E2;
-  border: 1px solid #FECACA;
-  color: #991B1B;
-}
-
-.status-icon {
-  width: 20px;
-  height: 20px;
   flex-shrink: 0;
 }
 
-/* Result Panel */
-.result-panel {
-  background: #D1FAE5;
-  border: 1px solid #A7F3D0;
-  border-radius: 12px;
-  padding: 1rem;
-}
-
-.result-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.75rem 0;
-}
-
-.result-label {
-  font-size: 0.875rem;
-  color: #065F46;
-  font-weight: 500;
-}
-
-.result-value {
-  font-size: 0.875rem;
-  color: #064E3B;
-  font-weight: 600;
-}
-
-.result-divider {
-  height: 1px;
-  background: #A7F3D0;
-}
-
-.result-link {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.875rem;
-  color: #065F46;
-  font-weight: 600;
-  text-decoration: none;
-  transition: color 0.15s ease;
-}
-
-.result-link:hover {
-  color: #047857;
-}
-
-.link-icon {
-  width: 16px;
-  height: 16px;
-}
-
-/* Empty State */
-.empty-state {
-  text-align: center;
-  padding: 2rem;
-}
-
-.empty-icon {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 1rem;
-  background: var(--gray-100);
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.empty-icon svg {
-  width: 32px;
-  height: 32px;
-  color: var(--gray-400);
-}
-
-.empty-text {
-  font-size: 0.9375rem;
-  font-weight: 500;
-  color: var(--gray-700);
-  margin-bottom: 0.25rem;
-}
-
-.empty-hint {
-  font-size: 0.875rem;
+.section-icon svg {
+  width: 20px;
+  height: 20px;
   color: var(--gray-500);
 }
 
-/* Responsive */
-@media (max-width: 1024px) {
-  .content-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .header-stats {
-    display: none;
-  }
-}
-
-@media (max-width: 768px) {
-  .sidebar {
-    transform: translateX(-100%);
-  }
-
-  .main-content {
-    margin-left: 0;
-  }
-
-  .content-header {
-    padding: 1.5rem;
-  }
-
-  .header-title {
-    font-size: 1.5rem;
-  }
-}
-
-.result-header {
+.history-item-icon {
+  width: 40px;
+  height: 40px;
+  background: var(--fcb-red-light);
+  border-radius: var(--radius-md);
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 20px;
-}
-
-.result-kicker {
-  margin: 0 0 6px 0;
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #15803d;
-}
-
-.result-title {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 700;
-  color: #111827;
-}
-
-.status-pill {
-  display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.status-pill.success {
-  background: #dcfce7;
-  color: #166534;
-  border: 1px solid #bbf7d0;
-}
-
-.result-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.result-card-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.65);
-  border: 1px solid rgba(22, 101, 52, 0.12);
-}
-
-.result-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: #6b7280;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.result-value {
-  font-size: 14px;
-  font-weight: 600;
-  color: #111827;
-  word-break: break-word;
-}
-
-.result-link-row {
-  margin-top: 18px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding-top: 18px;
-  border-top: 1px solid rgba(17, 24, 39, 0.08);
-}
-
-.result-link-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: #0a66c2;
-  color: white;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.result-link-btn:hover {
-  background: #084f97;
-  text-decoration: none;
-}
-
-@media (max-width: 768px) {
-  .result-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .result-header,
-  .result-link-row {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
-
-.result-kicker.success {
-  color: #15803d;
-}
-
-.result-kicker.info {
-  color: #1d4ed8;
-}
-
-.result-kicker.error {
-  color: #b91c1c;
-}
-
-.status-pill.processing {
-  background: #dbeafe;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
-}
-
-.status-pill.error {
-  background: #fee2e2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
-}
-
-.small-state {
-  min-height: 120px;
-}
-
-.error-state {
-  color: #991b1b;
-  background: rgba(255, 255, 255, 0.45);
-}
-
-.history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.history-item-icon svg {
+  width: 18px;
+  height: 18px;
+  color: var(--fcb-red);
 }
 
 .history-item {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: #f8fbff;
-  border: 1px solid #dbe7f3;
+  gap: var(--spacing-3);
 }
 
-.history-item-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.history-top-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.history-list-name {
-  font-weight: 700;
-  color: #111827;
-}
-
-.history-status {
-  font-size: 12px;
-  font-weight: 700;
-  color: #166534;
-  background: #dcfce7;
-  border: 1px solid #bbf7d0;
-  border-radius: 999px;
-  padding: 6px 10px;
-  white-space: nowrap;
-}
-
-.history-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: #6b7280;
-  font-size: 13px;
-  word-break: break-word;
+.meta-dot {
+  color: var(--gray-300);
 }
 
 .history-link-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: #0a66c2;
-  color: #ffffff;
-  font-weight: 700;
-  text-decoration: none;
-  white-space: nowrap;
+  gap: var(--spacing-1);
 }
 
-.history-link-btn:hover {
-  background: #084f97;
-  text-decoration: none;
+.history-link-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
-@media (max-width: 768px) {
-  .history-item,
-  .history-top-row {
-    flex-direction: column;
-    align-items: flex-start;
-  }
+.full-width {
+  grid-column: 1 / -1;
+}
 
-  .history-link-btn {
-    width: 100%;
-  }
+/* Transitions */
+.fade-slide-enter-active,
+.fade-slide-leave-active {
+  transition: all 0.3s ease;
+}
+
+.fade-slide-enter-from,
+.fade-slide-leave-to {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.3s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+.list-enter-active,
+.list-leave-active {
+  transition: all 0.3s ease;
+}
+
+.list-enter-from {
+  opacity: 0;
+  transform: translateX(-20px);
+}
+
+.list-leave-to {
+  opacity: 0;
+  transform: translateX(20px);
 }
 </style>

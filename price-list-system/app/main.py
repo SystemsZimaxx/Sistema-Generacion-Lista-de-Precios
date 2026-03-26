@@ -3,8 +3,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import os
 
-from app.lists_config import LISTS as PRICE_LISTS
-from app.sellercloud import get_token, get_all_products
+from app.firestore_lists import (
+    build_lists_with_order_sizes, 
+    create_list, 
+    create_pricing_rule,
+    get_all_lists,
+    get_all_pricing_rules,
+    update_list,
+    update_pricing_rule,
+    delete_list,
+    delete_pricing_rule
+)
+from app.sellercloud import get_token, get_all_products, get_saved_views
 from app.pricing import calculate_price
 from app.excel import generate_excel
 from app.storage import STORAGE_MODE
@@ -20,11 +30,8 @@ app = FastAPI(title="Price List System")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -41,6 +48,37 @@ class CreateUserRequest(BaseModel):
 class UpdateUserRoleRequest(BaseModel):
     role: str
 
+class CreateListRequest(BaseModel):
+    name: str
+    code: str
+    file_name: str
+    view_id: int
+    sort_order: int
+    active: bool = True
+
+class CreatePricingRuleRequest(BaseModel):
+    list_code: str
+    order_size_code: str
+    order_size_label: str
+    profit_below_50: float
+    profit_50_or_more: float
+    sort_order: int
+    active: bool = True
+
+class UpdateListRequest(BaseModel):
+    name: str
+    file_name: str
+    view_id: int
+    sort_order: int
+    active: bool
+
+class UpdatePricingRuleRequest(BaseModel):
+    order_size_label: str
+    profit_below_50: float
+    profit_50_or_more: float
+    sort_order: int
+    active: bool
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -55,6 +93,8 @@ def me(user=Depends(verify_firebase_token)):
 
 @app.get("/lists")
 def get_lists(user=Depends(verify_firebase_token)):
+    price_lists = build_lists_with_order_sizes()
+
     return {
         "lists": [
             {
@@ -69,16 +109,18 @@ def get_lists(user=Depends(verify_firebase_token)):
                     for size in item.get("order_sizes", [])
                 ]
             }
-            for item in PRICE_LISTS
+            for item in price_lists
         ]
     }
 
 @app.post("/generate-list")
 def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_token)):
+    price_lists = build_lists_with_order_sizes()
+
     list_name = payload.list_name
     order_size_code = payload.order_size_code
 
-    config = next((item for item in PRICE_LISTS if item["name"] == list_name), None)
+    config = next((item for item in price_lists if item["name"] == list_name), None)
 
     if not config:
         raise HTTPException(status_code=404, detail="List not found")
@@ -97,9 +139,14 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
     profit_below_50 = order_size["profit_below_50"]
     profit_50_or_more = order_size["profit_50_or_more"]
 
+    user_identifier = user.get("email") or user.get("uid") or "unknown_user"
+
     try:
         token = get_token()
         products = get_all_products(token, view_id=view_id, max_pages=100)
+
+        if not products or len(products) == 0:
+            raise HTTPException(status_code=400, detail=f"No se pudieron descargar productos. Verifica que el View ID '{view_id}' sea válido y contenga información en SellerCloud.")
 
         excel_data = []
 
@@ -122,9 +169,7 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
                 "Total Price": 0,
             })
 
-        user_identifier = user.get("email") or user.get("uid") or "unknown_user"
-
-        file_path = generate_excel(
+        file_path, actual_file_name = generate_excel(
             data=excel_data,
             file_name=file_name,
             list_title=list_name,
@@ -136,22 +181,13 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
             "list_name": list_name,
             "order_size_code": order_size_code,
             "order_size_label": order_size["label"],
-            "file_name": os.path.basename(file_path),
+            "file_name": actual_file_name,
             "sharepoint_url": file_path if STORAGE_MODE == "production" else None,
             "message": "List generated successfully"
         }
 
     except Exception as e:
-        error_text = str(e)
-
-        if "token" in error_text.lower() or "auth" in error_text.lower():
-            raise HTTPException(status_code=401, detail=f"Error de autenticación: {error_text}")
-        elif "sharepoint" in error_text.lower():
-            raise HTTPException(status_code=500, detail=f"Error al subir a SharePoint: {error_text}")
-        elif "sellercloud" in error_text.lower() or "productos" in error_text.lower():
-            raise HTTPException(status_code=500, detail=f"Error al consultar Sellercloud: {error_text}")
-        else:
-            raise HTTPException(status_code=500, detail=f"Error interno: {error_text}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/admin/users")
 def admin_list_users(user=Depends(require_admin)):
@@ -268,5 +304,196 @@ def admin_update_user_role(uid: str, payload: UpdateUserRoleRequest, user=Depend
         }
     except HTTPException:
         raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/admin/lists")
+def admin_create_list(payload: CreateListRequest, user=Depends(require_admin)):
+    try:
+        price_lists = build_lists_with_order_sizes()
+
+        existing = next((item for item in price_lists if item["code"] == payload.code), None)
+        if existing:
+            raise HTTPException(status_code=400, detail="Ya existe una lista con ese code")
+
+        create_list({
+            "name": payload.name,
+            "code": payload.code,
+            "file_name": payload.file_name,
+            "view_id": payload.view_id,
+            "sort_order": payload.sort_order,
+            "active": payload.active,
+        })
+
+        return {
+            "success": True,
+            "message": "Lista creada correctamente"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/admin/pricing-rules")
+def admin_create_pricing_rule(payload: CreatePricingRuleRequest, user=Depends(require_admin)):
+    try:
+        price_lists = build_lists_with_order_sizes()
+
+        target_list = next((item for item in price_lists if item["code"] == payload.list_code), None)
+        if not target_list:
+            raise HTTPException(status_code=404, detail="La lista no existe")
+
+        existing_rule = next(
+            (
+                rule for rule in target_list.get("order_sizes", [])
+                if rule["code"] == payload.order_size_code
+            ),
+            None
+        )
+
+        if existing_rule:
+            raise HTTPException(status_code=400, detail="Ya existe una regla con ese código para esta lista")
+
+        create_pricing_rule({
+            "list_code": payload.list_code,
+            "order_size_code": payload.order_size_code,
+            "order_size_label": payload.order_size_label,
+            "profit_below_50": payload.profit_below_50,
+            "profit_50_or_more": payload.profit_50_or_more,
+            "sort_order": payload.sort_order,
+            "active": payload.active,
+            "updated_by": user.get("email") or user.get("uid") or "unknown_user",
+        })
+
+        return {
+            "success": True,
+            "message": "Regla de pricing creada correctamente"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/admin/sellercloud-views")
+def admin_get_sellercloud_views(user=Depends(require_admin)):
+    try:
+        token = get_token()
+        views = get_saved_views(token)
+        return {"views": views}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/admin/lists")
+def admin_get_lists(user=Depends(require_admin)):
+    try:
+        items = get_all_lists()
+        return {"lists": items}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/admin/pricing-rules")
+def admin_get_pricing_rules(user=Depends(require_admin)):
+    try:
+        items = get_all_pricing_rules()
+        return {"pricing_rules": items}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.patch("/admin/lists/{code}")
+def admin_update_list(code: str, payload: UpdateListRequest, user=Depends(require_admin)):
+    try:
+        existing_lists = get_all_lists()
+        target = next((item for item in existing_lists if item.get("code") == code), None)
+
+        if not target:
+            raise HTTPException(status_code=404, detail="La lista no existe")
+
+        update_list(code, {
+            "name": payload.name,
+            "file_name": payload.file_name,
+            "view_id": payload.view_id,
+            "sort_order": payload.sort_order,
+            "active": payload.active,
+        })
+
+        return {
+            "success": True,
+            "message": "Lista actualizada correctamente"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.patch("/admin/pricing-rules/{list_code}/{order_size_code}")
+def admin_update_pricing_rule(
+    list_code: str,
+    order_size_code: str,
+    payload: UpdatePricingRuleRequest,
+    user=Depends(require_admin),
+):
+    try:
+        existing_rules = get_all_pricing_rules()
+        target = next(
+            (
+                item for item in existing_rules
+                if item.get("list_code") == list_code and item.get("order_size_code") == order_size_code
+            ),
+            None
+        )
+
+        if not target:
+            raise HTTPException(status_code=404, detail="La regla de pricing no existe")
+
+        update_pricing_rule(list_code, order_size_code, {
+            "order_size_label": payload.order_size_label,
+            "profit_below_50": payload.profit_below_50,
+            "profit_50_or_more": payload.profit_50_or_more,
+            "sort_order": payload.sort_order,
+            "active": payload.active,
+            "updated_by": user.get("email") or user.get("uid") or "unknown_user",
+        })
+
+        return {
+            "success": True,
+            "message": "Regla de pricing actualizada correctamente"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/admin/lists/{code}")
+def admin_delete_list(code: str, user=Depends(require_admin)):
+    try:
+        existing_rules = get_all_pricing_rules()
+        linked_rules = [rule for rule in existing_rules if rule.get("list_code") == code]
+
+        if linked_rules:
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede eliminar la lista porque todavía tiene pricing rules asociadas"
+            )
+
+        delete_list(code)
+
+        return {
+            "success": True,
+            "message": "Lista eliminada correctamente"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/admin/pricing-rules/{list_code}/{order_size_code}")
+def admin_delete_pricing_rule(list_code: str, order_size_code: str, user=Depends(require_admin)):
+    try:
+        delete_pricing_rule(list_code, order_size_code)
+
+        return {
+            "success": True,
+            "message": "Regla de pricing eliminada correctamente"
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
