@@ -520,15 +520,83 @@ def _generate_from_template_zip(
         with zipfile.ZipFile(BytesIO(file_bytes), "r") as zchk:
             parts = zchk.namelist()
             print(f"[EXCEL-TEMPLATE] Output parts={len(parts)} size={len(file_bytes)}")
+
+            # Check workbook rels for sharedStrings
+            try:
+                rels_root = ET.fromstring(zchk.read("xl/_rels/workbook.xml.rels"))
+                rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+                ss_targets = []
+                for rel in rels_root.findall(f"{{{rel_ns}}}Relationship"):
+                    if rel.attrib.get("Type") == "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings":
+                        ss_targets.append(rel.attrib.get("Target"))
+                print(f"[EXCEL-TEMPLATE] sharedStrings rel targets={ss_targets}")
+            except Exception as e:
+                print(f"[EXCEL-TEMPLATE] Could not read workbook rels: {e}")
+
             if "xl/tables/table1.xml" in parts:
                 troot = ET.fromstring(zchk.read("xl/tables/table1.xml"))
                 print(f"[EXCEL-TEMPLATE] Output table ref={troot.attrib.get('ref')}")
+
+            # Load sharedStrings for resolving sample cell values
+            sst_map = []
+            if "xl/sharedStrings.xml" in parts:
+                try:
+                    sst_root = ET.fromstring(zchk.read("xl/sharedStrings.xml"))
+                    for si in sst_root.findall(_qname(SPREADSHEETML_NS, "si")):
+                        texts = []
+                        for tnode in si.findall(f".//{_qname(SPREADSHEETML_NS, 't')}"):
+                            if tnode.text:
+                                texts.append(tnode.text)
+                        sst_map.append("".join(texts))
+                    print(f"[EXCEL-TEMPLATE] sharedStrings si={len(sst_map)} count={sst_root.attrib.get('count')} uniqueCount={sst_root.attrib.get('uniqueCount')}")
+                except Exception as e:
+                    print(f"[EXCEL-TEMPLATE] Could not parse sharedStrings: {e}")
+
             sroot = ET.fromstring(zchk.read(sheet_xml_path))
             sd = sroot.find(_qname(SPREADSHEETML_NS, "sheetData"))
             if sd is not None:
                 rows = [r.attrib.get('r') for r in sd.findall(_qname(SPREADSHEETML_NS,'row')) if r.attrib.get('r') and r.attrib.get('r').isdigit()]
                 if rows:
                     print(f"[EXCEL-TEMPLATE] Output sheet rows min={min(map(int,rows))} max={max(map(int,rows))} count={len(rows)}")
+
+                # Sample key cells to confirm values really exist
+                def get_cell_value(cell_ref: str):
+                    if sd is None:
+                        return None
+                    # Locate row by number
+                    m = re.match(r"([A-Z]{1,3})(\d+)$", cell_ref)
+                    if not m:
+                        return None
+                    col, rn = m.group(1), m.group(2)
+                    row_el = None
+                    for r in sd.findall(_qname(SPREADSHEETML_NS, "row")):
+                        if r.attrib.get("r") == rn:
+                            row_el = r
+                            break
+                    if row_el is None:
+                        return None
+                    cell_el = None
+                    for c in row_el.findall(_qname(SPREADSHEETML_NS, "c")):
+                        if c.attrib.get("r") == cell_ref:
+                            cell_el = c
+                            break
+                    if cell_el is None:
+                        return None
+                    t = cell_el.attrib.get("t")
+                    v_el = cell_el.find(_qname(SPREADSHEETML_NS, "v"))
+                    is_el = cell_el.find(_qname(SPREADSHEETML_NS, "is"))
+                    if t == "s" and v_el is not None and v_el.text and v_el.text.isdigit():
+                        idx = int(v_el.text)
+                        resolved = sst_map[idx] if 0 <= idx < len(sst_map) else None
+                        return {"t": t, "v": v_el.text, "resolved": (resolved[:80] if isinstance(resolved, str) else resolved)}
+                    if v_el is not None:
+                        return {"t": t, "v": (v_el.text[:80] if v_el.text else v_el.text)}
+                    if is_el is not None:
+                        tnode = is_el.find(_qname(SPREADSHEETML_NS, "t"))
+                        return {"t": "inlineStr", "v": (tnode.text[:80] if tnode is not None and tnode.text else None)}
+                    return {"t": t, "v": None}
+
+                print(f"[EXCEL-TEMPLATE] Sample A9={get_cell_value('A9')} A10={get_cell_value('A10')} B10={get_cell_value('B10')} E10={get_cell_value('E10')} H10={get_cell_value('H10')}")
     except Exception as e:
         print(f"[EXCEL-TEMPLATE] Output validation failed: {e}")
 
