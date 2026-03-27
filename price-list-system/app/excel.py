@@ -229,6 +229,18 @@ def _generate_from_template_zip(
 
         # Patch the sheet XML
         sheet_xml = zin.read(sheet_xml_path)
+
+        # Preserve the original <worksheet ...> open tag exactly as-is.
+        # ElementTree will drop xmlns declarations it doesn't see "used" in tags/attrs.
+        # But Excel requires prefixes listed in mc:Ignorable (e.g. xr2/xr3) to be declared.
+        original_worksheet_open_tag = None
+        try:
+            m = re.search(br"<worksheet\b[^>]*>", sheet_xml, flags=re.DOTALL)
+            if m:
+                original_worksheet_open_tag = m.group(0)
+        except Exception:
+            original_worksheet_open_tag = None
+
         _register_namespaces_from_xml(sheet_xml)
         root = ET.fromstring(sheet_xml)
         sheet_data = root.find(_qname(SPREADSHEETML_NS, "sheetData"))
@@ -447,6 +459,16 @@ def _generate_from_template_zip(
                     _sort_row_cells_in_place(row_el)
 
                 patched_sheet = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+                # Restore original worksheet tag (fixes missing xmlns for Ignorable prefixes)
+                if original_worksheet_open_tag:
+                    try:
+                        m2 = re.search(br"<worksheet\b[^>]*>", patched_sheet, flags=re.DOTALL)
+                        if m2:
+                            patched_sheet = patched_sheet.replace(m2.group(0), original_worksheet_open_tag, 1)
+                    except Exception:
+                        pass
+
                 zout.writestr(name, patched_sheet)
                 continue
             zout.writestr(info, zin.read(name))
