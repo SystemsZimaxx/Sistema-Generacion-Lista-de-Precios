@@ -230,9 +230,6 @@ def _generate_from_template_zip(
             idx = len(shared_strings_list)
             shared_strings_list.append(text)
             shared_strings_text_to_index[text] = idx
-            # Update counts
-            shared_strings_root.attrib["count"] = str(int(shared_strings_root.attrib.get("count", "0")) + 1)
-            shared_strings_root.attrib["uniqueCount"] = str(len(shared_strings_list))
             return idx
         # Preload & patch workbook rels to remove calcChain reference (avoids "Libro reparado")
         workbook_rels_path = "xl/_rels/workbook.xml.rels"
@@ -440,6 +437,14 @@ def _generate_from_template_zip(
         # Prepare patched sharedStrings (if used)
         patched_shared_strings = None
         if shared_strings_root is not None:
+            # Make attributes consistent (Excel Online can be picky here).
+            try:
+                si_count = len(shared_strings_root.findall(_qname(SPREADSHEETML_NS, "si")))
+                shared_strings_root.attrib["uniqueCount"] = str(si_count)
+                # 'count' is number of string references; setting it to si_count is safe/coherent.
+                shared_strings_root.attrib["count"] = str(si_count)
+            except Exception:
+                pass
             patched_shared_strings = ET.tostring(shared_strings_root, encoding="utf-8", xml_declaration=True)
 
         # Write zip: copy everything, replace patched parts
