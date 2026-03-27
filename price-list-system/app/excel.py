@@ -170,6 +170,32 @@ def _update_cell_formula_row(cell_el: ET.Element, row_num: int):
     f_el.text = re.sub(r"([A-Z]{1,3})(\d+)", lambda m: f"{m.group(1)}{row_num}", f_el.text)
 
 
+def _col_letters_to_index(col_letters: str) -> int:
+    # Excel style: A=1, B=2, ... Z=26, AA=27...
+    result = 0
+    for ch in col_letters:
+        if not ch.isalpha():
+            continue
+        result = result * 26 + (ord(ch.upper()) - ord("A") + 1)
+    return result
+
+
+def _cell_col_letters(cell_ref: str) -> str:
+    return "".join([ch for ch in (cell_ref or "") if ch.isalpha()])
+
+
+def _sort_row_cells_in_place(row_el: ET.Element):
+    cells = row_el.findall(_qname(SPREADSHEETML_NS, "c"))
+    if len(cells) <= 1:
+        return
+    # Remove then re-append sorted by column index
+    for c in cells:
+        row_el.remove(c)
+    cells.sort(key=lambda c: _col_letters_to_index(_cell_col_letters(c.attrib.get("r", ""))))
+    for c in cells:
+        row_el.append(c)
+
+
 def _generate_from_template_zip(
     template_path: str,
     data,
@@ -332,12 +358,12 @@ def _generate_from_template_zip(
                 r = cell_el.attrib.get("r", "")
                 if not r:
                     continue
-                col_letters = "".join([ch for ch in r if ch.isalpha()])
+                col_letters = _cell_col_letters(r)
                 cell_el.attrib["r"] = f"{col_letters}{row_num}"
 
             # Ensure columns A-H exist by cloning missing cells from template
             existing = {
-                "".join([ch for ch in (c.attrib.get("r", "") or "") if ch.isalpha()])
+                _cell_col_letters(c.attrib.get("r", "") or "")
                 for c in new_row.findall(_qname(SPREADSHEETML_NS, "c"))
             }
             for col_idx in range(1, last_col + 1):
@@ -366,7 +392,7 @@ def _generate_from_template_zip(
             def cell_by_col(col_letters: str):
                 for c in new_row.findall(_qname(SPREADSHEETML_NS, "c")):
                     r = c.attrib.get("r", "")
-                    if r.startswith(col_letters):
+                    if _cell_col_letters(r) == col_letters:
                         return c
                 # As a fallback, create the cell
                 c = ET.Element(_qname(SPREADSHEETML_NS, "c"), {"r": f"{col_letters}{row_num}"})
@@ -395,6 +421,9 @@ def _generate_from_template_zip(
                 _set_cell_number(cell_by_col("E"), price)
             set_text("F", str(type_val))
             _clear_cell_value(cell_by_col("G"))
+
+            # Ensure <c> elements are sorted by column (Excel can drop values otherwise)
+            _sort_row_cells_in_place(new_row)
 
             sheet_data.append(new_row)
 
@@ -473,8 +502,10 @@ def _generate_from_template_zip(
                         continue
                     for cell_el in row_el.findall(_qname(SPREADSHEETML_NS, "c")):
                         ref = cell_el.attrib.get("r", "")
-                        if ref.startswith("H"):
+                        if _cell_col_letters(ref) == "H":
                             _update_cell_formula_row(cell_el, rn)
+
+                    _sort_row_cells_in_place(row_el)
 
                 patched_sheet = ET.tostring(root, encoding="utf-8", xml_declaration=True)
                 zout.writestr(name, patched_sheet)
