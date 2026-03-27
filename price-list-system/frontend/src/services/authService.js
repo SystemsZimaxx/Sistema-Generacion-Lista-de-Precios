@@ -1,7 +1,8 @@
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth'
-import { auth } from '../firebase/config'
+import { auth, authReady } from '../firebase/config'
 
 export async function loginWithEmail(email, password) {
+  await authReady
   const userCredential = await signInWithEmailAndPassword(auth, email, password)
   return userCredential.user
 }
@@ -15,12 +16,15 @@ export function watchAuthState(callback) {
 }
 
 export function waitForAuthInit() {
-  return new Promise((resolve) => {
-    const unsubscribe = onAuthStateChanged(auth, () => {
-      unsubscribe()
-      resolve()
+  return (async () => {
+    await authReady
+    return await new Promise((resolve) => {
+      const unsubscribe = onAuthStateChanged(auth, () => {
+        unsubscribe()
+        resolve()
+      })
     })
-  })
+  })()
 }
 
 export function getCurrentUser() {

@@ -2,7 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import SettingsView from '../views/SettingsView.vue'
-import { getCurrentUser, watchAuthState } from '../services/authService'
+import { getCurrentUser, waitForAuthInit } from '../services/authService'
 import { fetchCurrentUser } from '../services/apiService'
 import AllListsViews from '../views/AllListsViews.vue'
 
@@ -41,15 +41,6 @@ const router = createRouter({
   history: createWebHistory(),
   routes,
 })
-
-function waitForAuthInit() {
-  return new Promise((resolve) => {
-    const unsubscribe = watchAuthState(() => {
-      unsubscribe()
-      resolve()
-    })
-  })
-}
 
 router.beforeEach(async (to, from, next) => {
   await waitForAuthInit()
