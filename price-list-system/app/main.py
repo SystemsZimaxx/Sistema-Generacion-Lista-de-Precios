@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import os
@@ -19,6 +19,7 @@ from app.pricing import calculate_price
 from app.excel import generate_excel
 from app.storage import STORAGE_MODE
 from app.auth import verify_firebase_token, require_admin
+from app.sharepoint_graph import download_file_from_sharepoint
 from app.firebase_admin_config import (
     list_all_users,
     create_firebase_user,
@@ -186,6 +187,22 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
             "message": "List generated successfully"
         }
 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/download/{file_name}")
+def download_generated_file(file_name: str, user=Depends(verify_firebase_token)):
+    if STORAGE_MODE != "production":
+        raise HTTPException(status_code=400, detail="Descarga directa solo disponible en producción")
+
+    try:
+        file_bytes = download_file_from_sharepoint(file_name)
+        return Response(
+            content=file_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename=\"{file_name}\""},
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

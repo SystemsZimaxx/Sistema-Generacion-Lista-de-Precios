@@ -177,12 +177,11 @@
               <span class="result-banner-value">{{ result.file_name }}</span>
             </div>
           </div>
-          <a
-            v-if="result.sharepoint_url"
-            :href="result.sharepoint_url"
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            v-if="result?.file_name"
+            type="button"
             class="result-banner-link"
+            @click="downloadFile(result.file_name)"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
@@ -190,7 +189,7 @@
               <line x1="10" y1="14" x2="21" y2="3"></line>
             </svg>
             Abrir archivo
-          </a>
+          </button>
           <button class="result-banner-close" @click="result = null">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -300,7 +299,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchLists, generateList, fetchCurrentUser } from '../services/apiService'
+import { fetchLists, generateList, fetchCurrentUser, downloadGeneratedXlsx } from '../services/apiService'
 import { logoutUser, getCurrentUser } from '../services/authService'
 
 const router = useRouter()
@@ -317,6 +316,22 @@ const result = ref(null)
 const userEmail = ref('')
 const currentUser = ref(null)
 const isAdmin = ref(false)
+
+const downloadFile = async (fileName) => {
+  try {
+    const blob = await downloadGeneratedXlsx(fileName)
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName || 'price_list.xlsx'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.URL.revokeObjectURL(url)
+  } catch (e) {
+    alert(e?.message || 'No se pudo descargar el archivo')
+  }
+}
 
 const totalSizes = computed(() => {
   return lists.value.reduce((acc, list) => acc + (list.order_sizes?.length || 0), 0)

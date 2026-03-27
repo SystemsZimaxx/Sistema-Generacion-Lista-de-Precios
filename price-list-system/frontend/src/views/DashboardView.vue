@@ -318,13 +318,12 @@
                   </div>
                 </div>
 
-                <div v-if="result.sharepoint_url" class="result-link-row">
+                <div v-if="result?.file_name" class="result-link-row">
                   <span class="result-label">Archivo en SharePoint</span>
-                  <a
-                    :href="result.sharepoint_url"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
                     class="result-link-btn"
+                    @click="downloadFile(result.file_name)"
                   >
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                       <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
@@ -332,7 +331,7 @@
                       <line x1="10" y1="14" x2="21" y2="3"></line>
                     </svg>
                     Abrir archivo
-                  </a>
+                  </button>
                 </div>
               </div>
 
@@ -415,12 +414,11 @@
                       <span>{{ item.order_size_label }}</span>
                     </div>
                   </div>
-                  <a
-                    v-if="item.sharepoint_url"
-                    :href="item.sharepoint_url"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    v-if="item?.file_name"
+                    type="button"
                     class="history-link-btn"
+                    @click="downloadFile(item.file_name)"
                   >
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                       <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
@@ -428,7 +426,7 @@
                       <line x1="10" y1="14" x2="21" y2="3"></line>
                     </svg>
                     Abrir
-                  </a>
+                  </button>
                 </div>
               </TransitionGroup>
             </div>
@@ -453,7 +451,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchLists, generateList, fetchCurrentUser } from '../services/apiService'
+import { fetchLists, generateList, fetchCurrentUser, downloadGeneratedXlsx } from '../services/apiService'
 import { logoutUser, getCurrentUser } from '../services/authService'
 
 const router = useRouter()
@@ -468,6 +466,22 @@ const isProcessing = ref(false)
 const statusMessage = ref('')
 const errorMessage = ref('')
 const result = ref(null)
+
+const downloadFile = async (fileName) => {
+  try {
+    const blob = await downloadGeneratedXlsx(fileName)
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName || 'price_list.xlsx'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.URL.revokeObjectURL(url)
+  } catch (e) {
+    alert(e?.message || 'No se pudo descargar el archivo')
+  }
+}
 const userEmail = ref('')
 const generationTimestamp = ref('')
 const generationStatus = ref('')
