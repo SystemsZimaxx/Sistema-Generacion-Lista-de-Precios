@@ -213,50 +213,10 @@ def _generate_from_template_zip(
     out_mem = BytesIO()
 
     with zipfile.ZipFile(in_mem, "r") as zin, zipfile.ZipFile(out_mem, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-        # Load sharedStrings (if exists) so we can write strings in the most compatible way.
+        # Methodology change:
+        # Do NOT touch sharedStrings.xml at all (Excel can be very picky and "repair" the file).
+        # We write all strings as inlineStr directly in the sheet XML.
         shared_strings_path = "xl/sharedStrings.xml"
-        shared_strings_root = None
-        shared_strings_text_to_index = {}
-        shared_strings_list = []
-
-        if shared_strings_path in zin.namelist():
-            try:
-                sst_xml = zin.read(shared_strings_path)
-                shared_strings_root = ET.fromstring(sst_xml)
-                # Build existing map for de-dup
-                for si in shared_strings_root.findall(_qname(SPREADSHEETML_NS, "si")):
-                    # Join all <t> nodes (handles rich text by concatenation)
-                    texts = []
-                    for tnode in si.findall(f".//{_qname(SPREADSHEETML_NS, 't')}"):
-                        if tnode.text:
-                            texts.append(tnode.text)
-                    text_val = "".join(texts)
-                    idx = len(shared_strings_list)
-                    shared_strings_list.append(text_val)
-                    if text_val not in shared_strings_text_to_index:
-                        shared_strings_text_to_index[text_val] = idx
-            except Exception:
-                shared_strings_root = None
-
-        def get_shared_string_index(text: str) -> int:
-            if shared_strings_root is None:
-                return -1
-            text = text or ""
-            existing = shared_strings_text_to_index.get(text)
-            if existing is not None:
-                return existing
-
-            # Append new shared string
-            si = ET.SubElement(shared_strings_root, _qname(SPREADSHEETML_NS, "si"))
-            t_el = ET.SubElement(si, _qname(SPREADSHEETML_NS, "t"))
-            if text and (text[0].isspace() or text[-1].isspace()):
-                t_el.attrib[_qname("http://www.w3.org/XML/1998/namespace", "space")] = "preserve"
-            t_el.text = text
-
-            idx = len(shared_strings_list)
-            shared_strings_list.append(text)
-            shared_strings_text_to_index[text] = idx
-            return idx
         # Preload & patch workbook rels to remove calcChain reference (avoids "Libro reparado")
         workbook_rels_path = "xl/_rels/workbook.xml.rels"
         workbook_rels_xml = zin.read(workbook_rels_path)
@@ -307,11 +267,7 @@ def _generate_from_template_zip(
                 title_cell = ET.Element(_qname(SPREADSHEETML_NS, "c"), {"r": f"A{title_row_num}"})
                 title_row_el.append(title_cell)
             title_text = str(list_title)
-            idx = get_shared_string_index(title_text)
-            if idx >= 0:
-                _set_cell_shared_string(title_cell, idx)
-            else:
-                _set_cell_inline_str(title_cell, title_text)
+            _set_cell_inline_str(title_cell, title_text)
         except Exception:
             pass
 
@@ -381,12 +337,13 @@ def _generate_from_template_zip(
                     new_row.append(new_cell)
 
             # Set values (A-F). Leave G (Qty) empty and keep H formula/style from template.
-            upc = item.get("UPC") or ""
-            sku = item.get("Sku") or ""
-            brand = item.get("Brand") or ""
-            title = item.get("Title Product") or ""
-            price = item.get("price")
-            type_val = item.get("Type") or "Available"
+            # Accept multiple key variants (some callers use lowercase keys)
+            upc = item.get("UPC") or item.get("upc") or ""
+            sku = item.get("Sku") or item.get("sku") or ""
+            brand = item.get("Brand") or item.get("brand") or ""
+            title = item.get("Title Product") or item.get("title") or item.get("description") or ""
+            price = item.get("price") if ("price" in item) else item.get("Price")
+            type_val = item.get("Type") or item.get("type") or "Available"
 
             # helper to find a cell by column
             def cell_by_col(col_letters: str):
@@ -405,11 +362,7 @@ def _generate_from_template_zip(
                 if value == "":
                     _clear_cell_value(cell)
                     return
-                sidx = get_shared_string_index(value)
-                if sidx >= 0:
-                    _set_cell_shared_string(cell, sidx)
-                else:
-                    _set_cell_inline_str(cell, value)
+                _set_cell_inline_str(cell, value)
 
             set_text("A", str(upc))
             set_text("B", str(sku))
@@ -463,28 +416,7 @@ def _generate_from_template_zip(
             except Exception as e:
                 print(f"[EXCEL-TEMPLATE] Could not patch table1.xml: {e}")
 
-        # Prepare patched sharedStrings (if used)
         patched_shared_strings = None
-        if shared_strings_root is not None:
-            # Make attributes consistent (Excel Online can be picky here).
-            try:
-                si_count = len(shared_strings_root.findall(_qname(SPREADSHEETML_NS, "si")))
-                shared_strings_root.attrib["uniqueCount"] = str(si_count)
-                # 'count' is total number of string references across the workbook.
-                # This workbook has a single sheet; count all cells with t='s' in that sheet.
-                ref_count = 0
-                for cell_el in root.findall(f".//{_qname(SPREADSHEETML_NS, 'c')}"):
-                    if cell_el.attrib.get("t") == "s":
-                        ref_count += 1
-                # Never decrease count below existing template value
-                try:
-                    existing_count = int(shared_strings_root.attrib.get("count", "0"))
-                except Exception:
-                    existing_count = 0
-                shared_strings_root.attrib["count"] = str(max(existing_count, ref_count))
-            except Exception:
-                pass
-            patched_shared_strings = ET.tostring(shared_strings_root, encoding="utf-8", xml_declaration=True)
 
         # Write zip: copy everything, replace patched parts
         for info in zin.infolist():
@@ -496,9 +428,6 @@ def _generate_from_template_zip(
                 continue
             if name == table1_path and patched_table1 is not None:
                 zout.writestr(name, patched_table1)
-                continue
-            if name == shared_strings_path and patched_shared_strings is not None:
-                zout.writestr(name, patched_shared_strings)
                 continue
             if name == sheet_xml_path:
                 # Fix formulas that depend on row index (notably Total Price in column H)
@@ -531,36 +460,10 @@ def _generate_from_template_zip(
             parts = zchk.namelist()
             print(f"[EXCEL-TEMPLATE] Output parts={len(parts)} size={len(file_bytes)}")
 
-            # Check workbook rels for sharedStrings
-            try:
-                rels_root = ET.fromstring(zchk.read("xl/_rels/workbook.xml.rels"))
-                rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
-                ss_targets = []
-                for rel in rels_root.findall(f"{{{rel_ns}}}Relationship"):
-                    if rel.attrib.get("Type") == "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings":
-                        ss_targets.append(rel.attrib.get("Target"))
-                print(f"[EXCEL-TEMPLATE] sharedStrings rel targets={ss_targets}")
-            except Exception as e:
-                print(f"[EXCEL-TEMPLATE] Could not read workbook rels: {e}")
-
             if "xl/tables/table1.xml" in parts:
                 troot = ET.fromstring(zchk.read("xl/tables/table1.xml"))
                 print(f"[EXCEL-TEMPLATE] Output table ref={troot.attrib.get('ref')}")
-
-            # Load sharedStrings for resolving sample cell values
-            sst_map = []
-            if "xl/sharedStrings.xml" in parts:
-                try:
-                    sst_root = ET.fromstring(zchk.read("xl/sharedStrings.xml"))
-                    for si in sst_root.findall(_qname(SPREADSHEETML_NS, "si")):
-                        texts = []
-                        for tnode in si.findall(f".//{_qname(SPREADSHEETML_NS, 't')}"):
-                            if tnode.text:
-                                texts.append(tnode.text)
-                        sst_map.append("".join(texts))
-                    print(f"[EXCEL-TEMPLATE] sharedStrings si={len(sst_map)} count={sst_root.attrib.get('count')} uniqueCount={sst_root.attrib.get('uniqueCount')}")
-                except Exception as e:
-                    print(f"[EXCEL-TEMPLATE] Could not parse sharedStrings: {e}")
+            # We intentionally do not rely on sharedStrings for values (strings are inlineStr now).
 
             sroot = ET.fromstring(zchk.read(sheet_xml_path))
             sd = sroot.find(_qname(SPREADSHEETML_NS, "sheetData"))
@@ -595,10 +498,6 @@ def _generate_from_template_zip(
                     t = cell_el.attrib.get("t")
                     v_el = cell_el.find(_qname(SPREADSHEETML_NS, "v"))
                     is_el = cell_el.find(_qname(SPREADSHEETML_NS, "is"))
-                    if t == "s" and v_el is not None and v_el.text and v_el.text.isdigit():
-                        idx = int(v_el.text)
-                        resolved = sst_map[idx] if 0 <= idx < len(sst_map) else None
-                        return {"t": t, "v": v_el.text, "resolved": (resolved[:80] if isinstance(resolved, str) else resolved)}
                     if v_el is not None:
                         return {"t": t, "v": (v_el.text[:80] if v_el.text else v_el.text)}
                     if is_el is not None:
