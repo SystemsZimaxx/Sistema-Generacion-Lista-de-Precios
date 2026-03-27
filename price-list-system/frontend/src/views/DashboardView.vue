@@ -318,7 +318,7 @@
                   </div>
                 </div>
 
-                <div v-if="result?.file_name" class="result-link-row">
+                <div v-if="result?.sharepoint_url && result?.file_name" class="result-link-row">
                   <span class="result-label">Archivo en SharePoint</span>
                   <button
                     type="button"
@@ -415,7 +415,7 @@
                     </div>
                   </div>
                   <button
-                    v-if="item?.file_name"
+                    v-if="item?.sharepoint_url && item?.file_name"
                     type="button"
                     class="history-link-btn"
                     @click="downloadFile(item.file_name)"

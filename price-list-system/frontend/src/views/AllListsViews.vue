@@ -178,7 +178,7 @@
             </div>
           </div>
           <button
-            v-if="result?.file_name"
+            v-if="result?.sharepoint_url && result?.file_name"
             type="button"
             class="result-banner-link"
             @click="downloadFile(result.file_name)"
