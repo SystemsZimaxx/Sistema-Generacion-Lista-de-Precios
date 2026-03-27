@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app'
-import { getAuth } from 'firebase/auth'
+import { getAuth, setPersistence, browserSessionPersistence } from 'firebase/auth'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -13,4 +13,35 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig)
 const auth = getAuth(app)
 
-export { app, auth }
+function cleanupLegacyLocalAuthState() {
+  if (typeof window === 'undefined') return
+
+  try {
+    const keysToRemove = []
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (!key) continue
+      if (key.startsWith('firebase:authUser:') || key.startsWith('firebase:authEvent:')) {
+        keysToRemove.push(key)
+      }
+    }
+
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key)
+    }
+  } catch (err) {
+    // Some browsers/environments can throw on storage access.
+    console.warn('[auth] Failed to cleanup legacy local auth state', err)
+  }
+}
+
+// Make auth session-only (closing the browser ends the session).
+// This should be set before any sign-in occurs.
+const authReady = setPersistence(auth, browserSessionPersistence)
+  .then(() => cleanupLegacyLocalAuthState())
+  .catch((err) => {
+  // Don't hard-fail the app if persistence can't be set.
+  console.warn('[auth] Failed to set session persistence', err)
+})
+
+export { app, auth, authReady }

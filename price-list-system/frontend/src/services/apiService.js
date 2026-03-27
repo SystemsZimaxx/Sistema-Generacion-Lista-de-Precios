@@ -64,6 +64,27 @@ export async function generateList(listName, orderSizeCode) {
   return data
 }
 
+export async function downloadGeneratedXlsx(fileName) {
+  if (!fileName) {
+    throw new Error('Nombre de archivo inválido')
+  }
+
+  const token = await getIdToken()
+
+  const response = await fetchWithTimeout(`${API_BASE_URL}/download/${encodeURIComponent(fileName)}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  }, 60000)
+
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '')
+    throw new Error(raw || 'No se pudo descargar el archivo')
+  }
+
+  return await response.blob()
+}
+
 export async function fetchCurrentUser(options = {}) {
   const token = await getIdToken(Boolean(options.forceRefresh))
 

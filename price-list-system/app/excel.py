@@ -162,6 +162,21 @@ def _set_cell_number(cell_el: ET.Element, number_value):
     v_el.text = str(number_value)
 
 
+def _set_cell_formula(cell_el: ET.Element, formula_text: str):
+    # Keep styling attributes; replace formula/value payload.
+    for child in list(cell_el):
+        if child.tag in (
+            _qname(SPREADSHEETML_NS, "f"),
+            _qname(SPREADSHEETML_NS, "v"),
+            _qname(SPREADSHEETML_NS, "is"),
+        ):
+            cell_el.remove(child)
+    if "t" in cell_el.attrib:
+        del cell_el.attrib["t"]
+    f_el = ET.SubElement(cell_el, _qname(SPREADSHEETML_NS, "f"))
+    f_el.text = formula_text
+
+
 def _update_cell_formula_row(cell_el: ET.Element, row_num: int):
     f_el = cell_el.find(_qname(SPREADSHEETML_NS, "f"))
     if f_el is None or not f_el.text:
@@ -227,8 +242,37 @@ def _generate_from_template_zip(
                 rel_root.remove(rel)
         patched_workbook_rels = ET.tostring(rel_root, encoding="utf-8", xml_declaration=True)
 
+        # Patch workbook.xml calc settings to force recalculation on open.
+        # Some templates ship with calcMode="manual" which makes formulas appear stale/zero.
+        workbook_xml_path = "xl/workbook.xml"
+        patched_workbook_xml = None
+        try:
+            wb_xml = zin.read(workbook_xml_path)
+            _register_namespaces_from_xml(wb_xml)
+            wb_root = ET.fromstring(wb_xml)
+            calc_pr = wb_root.find(_qname(SPREADSHEETML_NS, "calcPr"))
+            if calc_pr is None:
+                calc_pr = ET.SubElement(wb_root, _qname(SPREADSHEETML_NS, "calcPr"))
+            calc_pr.attrib["calcMode"] = "auto"
+            calc_pr.attrib["fullCalcOnLoad"] = "1"
+            patched_workbook_xml = ET.tostring(wb_root, encoding="utf-8", xml_declaration=True)
+        except Exception:
+            patched_workbook_xml = None
+
         # Patch the sheet XML
         sheet_xml = zin.read(sheet_xml_path)
+
+        # Preserve the original <worksheet ...> open tag exactly as-is.
+        # ElementTree will drop xmlns declarations it doesn't see "used" in tags/attrs.
+        # But Excel requires prefixes listed in mc:Ignorable (e.g. xr2/xr3) to be declared.
+        original_worksheet_open_tag = None
+        try:
+            m = re.search(br"<worksheet\b[^>]*>", sheet_xml, flags=re.DOTALL)
+            if m:
+                original_worksheet_open_tag = m.group(0)
+        except Exception:
+            original_worksheet_open_tag = None
+
         _register_namespaces_from_xml(sheet_xml)
         root = ET.fromstring(sheet_xml)
         sheet_data = root.find(_qname(SPREADSHEETML_NS, "sheetData"))
@@ -271,18 +315,95 @@ def _generate_from_template_zip(
         except Exception:
             pass
 
+        # Detect header row by finding a cell with text "UPC" within the first ~60 rows.
         header_row = 9
-        start_row = 10
+        try:
+            shared_strings = []
+            if "xl/sharedStrings.xml" in zin.namelist():
+                try:
+                    sst_root = ET.fromstring(zin.read("xl/sharedStrings.xml"))
+                    for si in sst_root.findall(_qname(SPREADSHEETML_NS, "si")):
+                        texts = []
+                        for tnode in si.findall(f".//{_qname(SPREADSHEETML_NS, 't')}"):
+                            if tnode.text:
+                                texts.append(tnode.text)
+                        shared_strings.append("".join(texts))
+                except Exception:
+                    shared_strings = []
+
+            def cell_text(cell_el: ET.Element) -> str:
+                t = cell_el.attrib.get("t")
+                if t == "s":
+                    v_el = cell_el.find(_qname(SPREADSHEETML_NS, "v"))
+                    if v_el is not None and v_el.text and v_el.text.isdigit():
+                        idx = int(v_el.text)
+                        if 0 <= idx < len(shared_strings):
+                            return shared_strings[idx]
+                is_el = cell_el.find(_qname(SPREADSHEETML_NS, "is"))
+                if is_el is not None:
+                    tnode = is_el.find(_qname(SPREADSHEETML_NS, "t"))
+                    return tnode.text or "" if tnode is not None else ""
+                v_el = cell_el.find(_qname(SPREADSHEETML_NS, "v"))
+                return v_el.text or "" if v_el is not None else ""
+
+            for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
+                r = row_el.attrib.get("r")
+                if not r or not r.isdigit():
+                    continue
+                rn = int(r)
+                if rn > 60:
+                    break
+                for cell_el in row_el.findall(_qname(SPREADSHEETML_NS, "c")):
+                    txt = _normalize_header(cell_text(cell_el))
+                    if txt == "upc":
+                        header_row = rn
+                        raise StopIteration
+        except StopIteration:
+            pass
+        except Exception:
+            pass
+
+        start_row = header_row + 1
         last_col = 8  # A-H
 
-        # Find template row 10
+        # Find template row (first data row) to clone styles
         template_row_el = None
         for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
             if row_el.attrib.get("r") == str(start_row):
                 template_row_el = row_el
                 break
         if template_row_el is None:
-            raise Exception("La plantilla debe tener una fila 10 formateada (fila modelo)")
+            # Fallback to the next row after header if exact row isn't present
+            for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
+                r = row_el.attrib.get("r")
+                if r and r.isdigit() and int(r) > header_row:
+                    template_row_el = row_el
+                    start_row = int(r)
+                    break
+        if template_row_el is None:
+            raise Exception("La plantilla debe tener una fila de datos formateada (fila modelo) debajo de los encabezados")
+
+        # Detect Total Price formula from any nearby model row (often starts at row 11 in some templates).
+        total_price_formula = None
+        try:
+            for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
+                r = row_el.attrib.get("r")
+                if not r or not r.isdigit():
+                    continue
+                rn = int(r)
+                if rn < start_row or rn > start_row + 30:
+                    continue
+                for c in row_el.findall(_qname(SPREADSHEETML_NS, "c")):
+                    if _cell_col_letters(c.attrib.get("r", "")) != "H":
+                        continue
+                    f_el = c.find(_qname(SPREADSHEETML_NS, "f"))
+                    if f_el is not None and f_el.text:
+                        total_price_formula = f_el.text
+                        raise StopIteration
+        except StopIteration:
+            pass
+        except Exception:
+            total_price_formula = None
 
         # Build a map of cell elements by column for the template row
         def build_cell_map(row_el: ET.Element, row_num: int):
@@ -375,6 +496,11 @@ def _generate_from_template_zip(
             set_text("F", str(type_val))
             _clear_cell_value(cell_by_col("G"))
 
+            # Ensure Total Price formula exists for every generated row.
+            # Some templates have H10 as a literal 0 and formula starts at H11.
+            if total_price_formula:
+                _set_cell_formula(cell_by_col("H"), total_price_formula)
+
             # Ensure <c> elements are sorted by column (Excel can drop values otherwise)
             _sort_row_cells_in_place(new_row)
 
@@ -387,34 +513,105 @@ def _generate_from_template_zip(
         # Update worksheet dimension to avoid Excel Online weirdness
         dim_el = root.find(_qname(SPREADSHEETML_NS, "dimension"))
         if dim_el is not None:
-            # Keep columns up to L (12) since template uses spans 1:12
-            dim_el.attrib["ref"] = f"A1:L{max(9, last_data_row)}"
+            try:
+                ref = dim_el.attrib.get("ref") or ""
+                m = re.match(r"([A-Z]{1,3})\d+:([A-Z]{1,3})\d+", ref)
+                end_col = m.group(2) if m else "L"
+                dim_el.attrib["ref"] = f"A1:{end_col}{max(header_row, last_data_row)}"
+            except Exception:
+                dim_el.attrib["ref"] = f"A1:L{max(header_row, last_data_row)}"
 
-        # Update autofilter if present
+        # Update autofilter if present (preserve original columns)
         auto_filter = root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
         if auto_filter is not None:
-            auto_filter.attrib["ref"] = f"A{header_row}:H{last_data_row}"
-
-        # Update table range + clear filters (table1.xml) if present
-        table1_path = "xl/tables/table1.xml"
-        patched_table1 = None
-        if table1_path in zin.namelist():
             try:
-                table_xml = zin.read(table1_path)
-                _register_namespaces_from_xml(table_xml)
-                table_root = ET.fromstring(table_xml)
-                table_root.attrib["ref"] = f"A{header_row}:H{last_data_row}"
+                af_ref = auto_filter.attrib.get("ref") or ""
+                m = re.match(r"([A-Z]{1,3})\d+:([A-Z]{1,3})\d+", af_ref)
+                start_col = m.group(1) if m else "A"
+                end_col = m.group(2) if m else "H"
+                auto_filter.attrib["ref"] = f"{start_col}{header_row}:{end_col}{last_data_row}"
+            except Exception:
+                auto_filter.attrib["ref"] = f"A{header_row}:H{last_data_row}"
 
-                table_af = table_root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
-                if table_af is not None:
-                    table_af.attrib["ref"] = f"A{header_row}:H{last_data_row}"
+        # Update table ranges referenced by this worksheet via tableParts + rels.
+        patched_tables = {}
+        try:
+            table_parts_el = root.find(_qname(SPREADSHEETML_NS, "tableParts"))
+            if table_parts_el is not None:
+                # Resolve sheet rels to table xml targets
+                sheet_file = sheet_xml_path.split("/")[-1]
+                sheet_rels_path = f"xl/worksheets/_rels/{sheet_file}.rels"
+                rel_map = {}
+                if sheet_rels_path in zin.namelist():
+                    rels_xml = zin.read(sheet_rels_path)
+                    rels_root = ET.fromstring(rels_xml)
+                    for rel in rels_root.findall(_qname(REL_NS, "Relationship")):
+                        rid = rel.attrib.get("Id")
+                        target = rel.attrib.get("Target")
+                        if rid and target:
+                            rel_map[rid] = target
+
+                for tp in table_parts_el.findall(_qname(SPREADSHEETML_NS, "tablePart")):
+                    rid = tp.attrib.get(f"{{{OFFICEDOC_REL_NS}}}id")
+                    if not rid:
+                        continue
+                    target = rel_map.get(rid)
+                    if not target:
+                        continue
+                    # Normalize target to a zip path
+                    target = target.lstrip("/")
+                    if target.startswith("../"):
+                        target = "xl/" + target[3:]
+                    if not target.startswith("xl/"):
+                        target = "xl/" + target
+                    if target not in zin.namelist():
+                        continue
+
+                    table_xml = zin.read(target)
+                    _register_namespaces_from_xml(table_xml)
+                    table_root = ET.fromstring(table_xml)
+
+                    # Preserve original table columns, only expand rows.
+                    ref0 = table_root.attrib.get("ref") or "A1:H1"
+                    mref = re.match(r"([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)", ref0)
+                    start_col = mref.group(1) if mref else "A"
+                    end_col = mref.group(3) if mref else "H"
+                    # Keep the original relationship between table ref end-row and autoFilter end-row.
+                    # Many templates have a totals row: table ref includes it, autoFilter excludes it.
+                    table_end_delta = 0
+                    try:
+                        if mref:
+                            original_table_end_row = int(mref.group(4))
+                            af0 = None
+                            af_el0 = table_root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
+                            if af_el0 is not None:
+                                af0 = af_el0.attrib.get("ref")
+                            maf = re.match(r"([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)", af0 or "")
+                            if maf:
+                                original_auto_end_row = int(maf.group(4))
+                                table_end_delta = max(0, original_table_end_row - original_auto_end_row)
+                    except Exception:
+                        table_end_delta = 0
+
+                    new_table_end_row = last_data_row + table_end_delta
+                    table_root.attrib["ref"] = f"{start_col}{header_row}:{end_col}{new_table_end_row}"
+
+                    table_af = table_root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
+                    if table_af is None:
+                        table_af = ET.SubElement(table_root, _qname(SPREADSHEETML_NS, "autoFilter"))
+                    # Filter should cover header+data rows (exclude totals row if present)
+                    table_af.attrib["ref"] = f"{start_col}{header_row}:{end_col}{last_data_row}"
                     for fc in list(table_af.findall(_qname(SPREADSHEETML_NS, "filterColumn"))):
                         table_af.remove(fc)
 
-                patched_table1 = ET.tostring(table_root, encoding="utf-8", xml_declaration=True)
-                print(f"[EXCEL-TEMPLATE] Patched table range: A{header_row}:H{last_data_row}")
-            except Exception as e:
-                print(f"[EXCEL-TEMPLATE] Could not patch table1.xml: {e}")
+                    patched_tables[target] = ET.tostring(table_root, encoding="utf-8", xml_declaration=True)
+
+                if patched_tables:
+                    # Log only once (avoid spam)
+                    sample_ref = next(iter(patched_tables.keys()))
+                    print(f"[EXCEL-TEMPLATE] Patched {len(patched_tables)} table(s) (e.g. {sample_ref})")
+        except Exception as e:
+            print(f"[EXCEL-TEMPLATE] Could not patch tables: {e}")
 
         patched_shared_strings = None
 
@@ -423,11 +620,14 @@ def _generate_from_template_zip(
             name = info.filename
             if name == "xl/calcChain.xml":
                 continue
+            if name == workbook_xml_path and patched_workbook_xml is not None:
+                zout.writestr(name, patched_workbook_xml)
+                continue
             if name == workbook_rels_path:
                 zout.writestr(name, patched_workbook_rels)
                 continue
-            if name == table1_path and patched_table1 is not None:
-                zout.writestr(name, patched_table1)
+            if name in patched_tables:
+                zout.writestr(name, patched_tables[name])
                 continue
             if name == sheet_xml_path:
                 # Fix formulas that depend on row index (notably Total Price in column H)
@@ -447,6 +647,16 @@ def _generate_from_template_zip(
                     _sort_row_cells_in_place(row_el)
 
                 patched_sheet = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+                # Restore original worksheet tag (fixes missing xmlns for Ignorable prefixes)
+                if original_worksheet_open_tag:
+                    try:
+                        m2 = re.search(br"<worksheet\b[^>]*>", patched_sheet, flags=re.DOTALL)
+                        if m2:
+                            patched_sheet = patched_sheet.replace(m2.group(0), original_worksheet_open_tag, 1)
+                    except Exception:
+                        pass
+
                 zout.writestr(name, patched_sheet)
                 continue
             zout.writestr(info, zin.read(name))

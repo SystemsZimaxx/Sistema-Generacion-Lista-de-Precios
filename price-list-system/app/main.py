@@ -1,6 +1,7 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from typing import Optional
 import os
 
 from app.firestore_lists import (
@@ -19,6 +20,7 @@ from app.pricing import calculate_price
 from app.excel import generate_excel
 from app.storage import STORAGE_MODE
 from app.auth import verify_firebase_token, require_admin
+from app.sharepoint_graph import download_file_from_sharepoint
 from app.firebase_admin_config import (
     list_all_users,
     create_firebase_user,
@@ -66,18 +68,18 @@ class CreatePricingRuleRequest(BaseModel):
     active: bool = True
 
 class UpdateListRequest(BaseModel):
-    name: str
-    file_name: str
-    view_id: int
-    sort_order: int
-    active: bool
+    name: Optional[str] = None
+    file_name: Optional[str] = None
+    view_id: Optional[int] = None
+    sort_order: Optional[int] = None
+    active: Optional[bool] = None
 
 class UpdatePricingRuleRequest(BaseModel):
-    order_size_label: str
-    profit_below_50: float
-    profit_50_or_more: float
-    sort_order: int
-    active: bool
+    order_size_label: Optional[str] = None
+    profit_below_50: Optional[float] = None
+    profit_50_or_more: Optional[float] = None
+    sort_order: Optional[int] = None
+    active: Optional[bool] = None
 
 @app.get("/health")
 def health():
@@ -186,6 +188,22 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
             "message": "List generated successfully"
         }
 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/download/{file_name}")
+def download_generated_file(file_name: str, user=Depends(verify_firebase_token)):
+    if STORAGE_MODE != "production":
+        raise HTTPException(status_code=400, detail="Descarga directa solo disponible en producción")
+
+    try:
+        file_bytes = download_file_from_sharepoint(file_name)
+        return Response(
+            content=file_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename=\"{file_name}\""},
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -408,13 +426,18 @@ def admin_update_list(code: str, payload: UpdateListRequest, user=Depends(requir
         if not target:
             raise HTTPException(status_code=404, detail="La lista no existe")
 
-        update_list(code, {
-            "name": payload.name,
-            "file_name": payload.file_name,
-            "view_id": payload.view_id,
-            "sort_order": payload.sort_order,
-            "active": payload.active,
-        })
+        if hasattr(payload, "model_dump"):
+            update_data = payload.model_dump(exclude_unset=True)
+        else:
+            update_data = payload.dict(exclude_unset=True)
+
+        # Avoid overwriting fields with explicit nulls
+        update_data = {k: v for k, v in update_data.items() if v is not None}
+
+        if not update_data:
+            raise HTTPException(status_code=400, detail="No hay campos para actualizar")
+
+        update_list(code, update_data)
 
         return {
             "success": True,
@@ -445,14 +468,19 @@ def admin_update_pricing_rule(
         if not target:
             raise HTTPException(status_code=404, detail="La regla de pricing no existe")
 
-        update_pricing_rule(list_code, order_size_code, {
-            "order_size_label": payload.order_size_label,
-            "profit_below_50": payload.profit_below_50,
-            "profit_50_or_more": payload.profit_50_or_more,
-            "sort_order": payload.sort_order,
-            "active": payload.active,
-            "updated_by": user.get("email") or user.get("uid") or "unknown_user",
-        })
+        if hasattr(payload, "model_dump"):
+            update_data = payload.model_dump(exclude_unset=True)
+        else:
+            update_data = payload.dict(exclude_unset=True)
+
+        update_data = {k: v for k, v in update_data.items() if v is not None}
+        update_data["updated_by"] = user.get("email") or user.get("uid") or "unknown_user"
+
+        # We always update updated_by, but require at least one real field too
+        if len(update_data.keys()) == 1:
+            raise HTTPException(status_code=400, detail="No hay campos para actualizar")
+
+        update_pricing_rule(list_code, order_size_code, update_data)
 
         return {
             "success": True,

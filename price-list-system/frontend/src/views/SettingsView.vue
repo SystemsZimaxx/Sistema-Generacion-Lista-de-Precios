@@ -801,6 +801,7 @@ import {
   deleteAdminList,
   createAdminPricingRule,
   fetchAdminPricingRules,
+  updateAdminPricingRule,
   deleteAdminPricingRule,
   fetchSellerCloudViews
 } from '../services/apiService'
@@ -1064,8 +1065,12 @@ const handleCreatePricingRule = async () => {
 }
 
 const handleToggleRuleActive = async (rule) => {
-  // Implementation depends on your API
-  console.log('Toggle rule:', rule)
+  try {
+    await updateAdminPricingRule(rule.list_code, rule.order_size_code, { active: !rule.active })
+    await loadPricingRules()
+  } catch (error) {
+    errorMessage.value = error.message || 'Error al cambiar el estado de la regla.'
+  }
 }
 
 const openDeleteListModal = (list) => {

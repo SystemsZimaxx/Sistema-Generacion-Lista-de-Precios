@@ -48,3 +48,23 @@ def upload_file_to_sharepoint(file_bytes: bytes, final_name: str) -> str:
 
     data = response.json()
     return data.get("webUrl") or data.get("id") or final_name
+
+
+def download_file_from_sharepoint(final_name: str) -> bytes:
+    token = get_graph_token()
+
+    download_url = (
+        f"https://graph.microsoft.com/v1.0/sites/{SITE_ID}/drives/{DRIVE_ID}"
+        f"/root:/{FOLDER_PATH}/{final_name}:/content"
+    )
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+    }
+
+    response = requests.get(download_url, headers=headers)
+
+    if response.status_code != 200:
+        raise Exception(f"Error descargando archivo desde SharePoint: {response.text}")
+
+    return response.content
