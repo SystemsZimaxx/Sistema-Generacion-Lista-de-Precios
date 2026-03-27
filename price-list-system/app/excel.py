@@ -5,6 +5,7 @@ from io import BytesIO
 import zipfile
 import xml.etree.ElementTree as ET
 from typing import Optional
+import re
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -21,6 +22,22 @@ OFFICEDOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relati
 
 ET.register_namespace("", SPREADSHEETML_NS)
 ET.register_namespace("r", OFFICEDOC_REL_NS)
+
+
+def _register_namespaces_from_xml(xml_bytes: bytes):
+    # Preserve original namespace prefixes from the template to avoid Excel Online repairs.
+    try:
+        # Find xmlns declarations in the root tag.
+        head = xml_bytes[:4096].decode("utf-8", errors="ignore")
+        for m in re.finditer(r"\sxmlns(?::(?P<p>[^=\s]+))?=\"(?P<u>[^\"]+)\"", head):
+            prefix = m.group("p") or ""
+            uri = m.group("u")
+            try:
+                ET.register_namespace(prefix, uri)
+            except Exception:
+                pass
+    except Exception:
+        pass
 
 
 def _normalize_header(value) -> str:
@@ -145,6 +162,14 @@ def _set_cell_number(cell_el: ET.Element, number_value):
     v_el.text = str(number_value)
 
 
+def _update_cell_formula_row(cell_el: ET.Element, row_num: int):
+    f_el = cell_el.find(_qname(SPREADSHEETML_NS, "f"))
+    if f_el is None or not f_el.text:
+        return
+    # Replace row numbers in references like E10/G10/H10.
+    f_el.text = re.sub(r"([A-Z]{1,3})(\d+)", lambda m: f"{m.group(1)}{row_num}", f_el.text)
+
+
 def _generate_from_template_zip(
     template_path: str,
     data,
@@ -221,6 +246,7 @@ def _generate_from_template_zip(
 
         # Patch the sheet XML
         sheet_xml = zin.read(sheet_xml_path)
+        _register_namespaces_from_xml(sheet_xml)
         root = ET.fromstring(sheet_xml)
         sheet_data = root.find(_qname(SPREADSHEETML_NS, "sheetData"))
         if sheet_data is None:
@@ -396,6 +422,7 @@ def _generate_from_template_zip(
         if table1_path in zin.namelist():
             try:
                 table_xml = zin.read(table1_path)
+                _register_namespaces_from_xml(table_xml)
                 table_root = ET.fromstring(table_xml)
                 table_root.attrib["ref"] = f"A{header_row}:H{last_data_row}"
 
@@ -430,6 +457,20 @@ def _generate_from_template_zip(
                 zout.writestr(name, patched_shared_strings)
                 continue
             if name == sheet_xml_path:
+                # Fix formulas that depend on row index (notably Total Price in column H)
+                # We do this right before serialization to cover any newly added rows.
+                for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
+                    r = row_el.attrib.get("r")
+                    if not r or not r.isdigit():
+                        continue
+                    rn = int(r)
+                    if rn < start_row:
+                        continue
+                    for cell_el in row_el.findall(_qname(SPREADSHEETML_NS, "c")):
+                        ref = cell_el.attrib.get("r", "")
+                        if ref.startswith("H"):
+                            _update_cell_formula_row(cell_el, rn)
+
                 patched_sheet = ET.tostring(root, encoding="utf-8", xml_declaration=True)
                 zout.writestr(name, patched_sheet)
                 continue
@@ -437,6 +478,24 @@ def _generate_from_template_zip(
 
     out_mem.seek(0)
     file_bytes = out_mem.read()
+
+    # Lightweight validation/logging (helps debug empty-on-SharePoint cases)
+    try:
+        with zipfile.ZipFile(BytesIO(file_bytes), "r") as zchk:
+            parts = zchk.namelist()
+            print(f"[EXCEL-TEMPLATE] Output parts={len(parts)} size={len(file_bytes)}")
+            if "xl/tables/table1.xml" in parts:
+                troot = ET.fromstring(zchk.read("xl/tables/table1.xml"))
+                print(f"[EXCEL-TEMPLATE] Output table ref={troot.attrib.get('ref')}")
+            sroot = ET.fromstring(zchk.read(sheet_xml_path))
+            sd = sroot.find(_qname(SPREADSHEETML_NS, "sheetData"))
+            if sd is not None:
+                rows = [r.attrib.get('r') for r in sd.findall(_qname(SPREADSHEETML_NS,'row')) if r.attrib.get('r') and r.attrib.get('r').isdigit()]
+                if rows:
+                    print(f"[EXCEL-TEMPLATE] Output sheet rows min={min(map(int,rows))} max={max(map(int,rows))} count={len(rows)}")
+    except Exception as e:
+        print(f"[EXCEL-TEMPLATE] Output validation failed: {e}")
+
     file_path, final_name = save_file(file_bytes, file_name, user_identifier)
     return file_path, final_name
 
