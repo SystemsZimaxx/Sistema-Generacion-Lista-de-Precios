@@ -576,13 +576,33 @@ def _generate_from_template_zip(
                     mref = re.match(r"([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)", ref0)
                     start_col = mref.group(1) if mref else "A"
                     end_col = mref.group(3) if mref else "H"
-                    table_root.attrib["ref"] = f"{start_col}{header_row}:{end_col}{last_data_row}"
+                    # Keep the original relationship between table ref end-row and autoFilter end-row.
+                    # Many templates have a totals row: table ref includes it, autoFilter excludes it.
+                    table_end_delta = 0
+                    try:
+                        if mref:
+                            original_table_end_row = int(mref.group(4))
+                            af0 = None
+                            af_el0 = table_root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
+                            if af_el0 is not None:
+                                af0 = af_el0.attrib.get("ref")
+                            maf = re.match(r"([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)", af0 or "")
+                            if maf:
+                                original_auto_end_row = int(maf.group(4))
+                                table_end_delta = max(0, original_table_end_row - original_auto_end_row)
+                    except Exception:
+                        table_end_delta = 0
+
+                    new_table_end_row = last_data_row + table_end_delta
+                    table_root.attrib["ref"] = f"{start_col}{header_row}:{end_col}{new_table_end_row}"
 
                     table_af = table_root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
-                    if table_af is not None:
-                        table_af.attrib["ref"] = f"{start_col}{header_row}:{end_col}{last_data_row}"
-                        for fc in list(table_af.findall(_qname(SPREADSHEETML_NS, "filterColumn"))):
-                            table_af.remove(fc)
+                    if table_af is None:
+                        table_af = ET.SubElement(table_root, _qname(SPREADSHEETML_NS, "autoFilter"))
+                    # Filter should cover header+data rows (exclude totals row if present)
+                    table_af.attrib["ref"] = f"{start_col}{header_row}:{end_col}{last_data_row}"
+                    for fc in list(table_af.findall(_qname(SPREADSHEETML_NS, "filterColumn"))):
+                        table_af.remove(fc)
 
                     patched_tables[target] = ET.tostring(table_root, encoding="utf-8", xml_declaration=True)
 
