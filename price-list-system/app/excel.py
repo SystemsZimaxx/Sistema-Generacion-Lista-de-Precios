@@ -105,6 +105,32 @@ def _set_cell_inline_str(cell_el: ET.Element, text: str):
     t_el.text = text
 
 
+def _clear_cell_value(cell_el: ET.Element):
+    for child in list(cell_el):
+        if child.tag in (
+            _qname(SPREADSHEETML_NS, "f"),
+            _qname(SPREADSHEETML_NS, "v"),
+            _qname(SPREADSHEETML_NS, "is"),
+        ):
+            cell_el.remove(child)
+    if "t" in cell_el.attrib:
+        del cell_el.attrib["t"]
+
+
+def _set_cell_shared_string(cell_el: ET.Element, string_index: int):
+    for child in list(cell_el):
+        if child.tag in (
+            _qname(SPREADSHEETML_NS, "f"),
+            _qname(SPREADSHEETML_NS, "v"),
+            _qname(SPREADSHEETML_NS, "is"),
+        ):
+            cell_el.remove(child)
+
+    cell_el.attrib["t"] = "s"
+    v_el = ET.SubElement(cell_el, _qname(SPREADSHEETML_NS, "v"))
+    v_el.text = str(string_index)
+
+
 def _set_cell_number(cell_el: ET.Element, number_value):
     for child in list(cell_el):
         if child.tag in (_qname(SPREADSHEETML_NS, "f"), _qname(SPREADSHEETML_NS, "v"), _qname(SPREADSHEETML_NS, "is")):
@@ -133,6 +159,53 @@ def _generate_from_template_zip(
     out_mem = BytesIO()
 
     with zipfile.ZipFile(in_mem, "r") as zin, zipfile.ZipFile(out_mem, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        # Load sharedStrings (if exists) so we can write strings in the most compatible way.
+        shared_strings_path = "xl/sharedStrings.xml"
+        shared_strings_root = None
+        shared_strings_text_to_index = {}
+        shared_strings_list = []
+
+        if shared_strings_path in zin.namelist():
+            try:
+                sst_xml = zin.read(shared_strings_path)
+                shared_strings_root = ET.fromstring(sst_xml)
+                # Build existing map for de-dup
+                for si in shared_strings_root.findall(_qname(SPREADSHEETML_NS, "si")):
+                    # Join all <t> nodes (handles rich text by concatenation)
+                    texts = []
+                    for tnode in si.findall(f".//{_qname(SPREADSHEETML_NS, 't')}"):
+                        if tnode.text:
+                            texts.append(tnode.text)
+                    text_val = "".join(texts)
+                    idx = len(shared_strings_list)
+                    shared_strings_list.append(text_val)
+                    if text_val not in shared_strings_text_to_index:
+                        shared_strings_text_to_index[text_val] = idx
+            except Exception:
+                shared_strings_root = None
+
+        def get_shared_string_index(text: str) -> int:
+            if shared_strings_root is None:
+                return -1
+            text = text or ""
+            existing = shared_strings_text_to_index.get(text)
+            if existing is not None:
+                return existing
+
+            # Append new shared string
+            si = ET.SubElement(shared_strings_root, _qname(SPREADSHEETML_NS, "si"))
+            t_el = ET.SubElement(si, _qname(SPREADSHEETML_NS, "t"))
+            if text and (text[0].isspace() or text[-1].isspace()):
+                t_el.attrib[_qname("http://www.w3.org/XML/1998/namespace", "space")] = "preserve"
+            t_el.text = text
+
+            idx = len(shared_strings_list)
+            shared_strings_list.append(text)
+            shared_strings_text_to_index[text] = idx
+            # Update counts
+            shared_strings_root.attrib["count"] = str(int(shared_strings_root.attrib.get("count", "0")) + 1)
+            shared_strings_root.attrib["uniqueCount"] = str(len(shared_strings_list))
+            return idx
         # Preload & patch workbook rels to remove calcChain reference (avoids "Libro reparado")
         workbook_rels_path = "xl/_rels/workbook.xml.rels"
         workbook_rels_xml = zin.read(workbook_rels_path)
@@ -179,7 +252,12 @@ def _generate_from_template_zip(
             if title_cell is None:
                 title_cell = ET.Element(_qname(SPREADSHEETML_NS, "c"), {"r": f"A{title_row_num}"})
                 title_row_el.append(title_cell)
-            _set_cell_inline_str(title_cell, str(list_title))
+            title_text = str(list_title)
+            idx = get_shared_string_index(title_text)
+            if idx >= 0:
+                _set_cell_shared_string(title_cell, idx)
+            else:
+                _set_cell_inline_str(title_cell, title_text)
         except Exception:
             pass
 
@@ -267,16 +345,28 @@ def _generate_from_template_zip(
                 new_row.append(c)
                 return c
 
-            _set_cell_inline_str(cell_by_col("A"), str(upc))
-            _set_cell_inline_str(cell_by_col("B"), str(sku))
-            _set_cell_inline_str(cell_by_col("C"), str(brand))
-            _set_cell_inline_str(cell_by_col("D"), str(title))
+            def set_text(col_letter: str, value: str):
+                value = "" if value is None else str(value)
+                cell = cell_by_col(col_letter)
+                if value == "":
+                    _clear_cell_value(cell)
+                    return
+                sidx = get_shared_string_index(value)
+                if sidx >= 0:
+                    _set_cell_shared_string(cell, sidx)
+                else:
+                    _set_cell_inline_str(cell, value)
+
+            set_text("A", str(upc))
+            set_text("B", str(sku))
+            set_text("C", str(brand))
+            set_text("D", str(title))
             if price is None or price == "":
-                _set_cell_inline_str(cell_by_col("E"), "")
+                _clear_cell_value(cell_by_col("E"))
             else:
                 _set_cell_number(cell_by_col("E"), price)
-            _set_cell_inline_str(cell_by_col("F"), str(type_val))
-            _set_cell_inline_str(cell_by_col("G"), "")
+            set_text("F", str(type_val))
+            _clear_cell_value(cell_by_col("G"))
 
             sheet_data.append(new_row)
 
@@ -287,6 +377,11 @@ def _generate_from_template_zip(
         if auto_filter is not None:
             auto_filter.attrib["ref"] = f"A{header_row}:H{last_data_row}"
 
+        # Prepare patched sharedStrings (if used)
+        patched_shared_strings = None
+        if shared_strings_root is not None:
+            patched_shared_strings = ET.tostring(shared_strings_root, encoding="utf-8", xml_declaration=True)
+
         # Write zip: copy everything, replace patched parts
         for info in zin.infolist():
             name = info.filename
@@ -294,6 +389,9 @@ def _generate_from_template_zip(
                 continue
             if name == workbook_rels_path:
                 zout.writestr(name, patched_workbook_rels)
+                continue
+            if name == shared_strings_path and patched_shared_strings is not None:
+                zout.writestr(name, patched_shared_strings)
                 continue
             if name == sheet_xml_path:
                 patched_sheet = ET.tostring(root, encoding="utf-8", xml_declaration=True)
