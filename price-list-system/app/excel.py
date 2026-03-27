@@ -162,6 +162,21 @@ def _set_cell_number(cell_el: ET.Element, number_value):
     v_el.text = str(number_value)
 
 
+def _set_cell_formula(cell_el: ET.Element, formula_text: str):
+    # Keep styling attributes; replace formula/value payload.
+    for child in list(cell_el):
+        if child.tag in (
+            _qname(SPREADSHEETML_NS, "f"),
+            _qname(SPREADSHEETML_NS, "v"),
+            _qname(SPREADSHEETML_NS, "is"),
+        ):
+            cell_el.remove(child)
+    if "t" in cell_el.attrib:
+        del cell_el.attrib["t"]
+    f_el = ET.SubElement(cell_el, _qname(SPREADSHEETML_NS, "f"))
+    f_el.text = formula_text
+
+
 def _update_cell_formula_row(cell_el: ET.Element, row_num: int):
     f_el = cell_el.find(_qname(SPREADSHEETML_NS, "f"))
     if f_el is None or not f_el.text:
@@ -368,6 +383,28 @@ def _generate_from_template_zip(
         if template_row_el is None:
             raise Exception("La plantilla debe tener una fila de datos formateada (fila modelo) debajo de los encabezados")
 
+        # Detect Total Price formula from any nearby model row (often starts at row 11 in some templates).
+        total_price_formula = None
+        try:
+            for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
+                r = row_el.attrib.get("r")
+                if not r or not r.isdigit():
+                    continue
+                rn = int(r)
+                if rn < start_row or rn > start_row + 30:
+                    continue
+                for c in row_el.findall(_qname(SPREADSHEETML_NS, "c")):
+                    if _cell_col_letters(c.attrib.get("r", "")) != "H":
+                        continue
+                    f_el = c.find(_qname(SPREADSHEETML_NS, "f"))
+                    if f_el is not None and f_el.text:
+                        total_price_formula = f_el.text
+                        raise StopIteration
+        except StopIteration:
+            pass
+        except Exception:
+            total_price_formula = None
+
         # Build a map of cell elements by column for the template row
         def build_cell_map(row_el: ET.Element, row_num: int):
             cell_map = {}
@@ -458,6 +495,11 @@ def _generate_from_template_zip(
                 _set_cell_number(cell_by_col("E"), price)
             set_text("F", str(type_val))
             _clear_cell_value(cell_by_col("G"))
+
+            # Ensure Total Price formula exists for every generated row.
+            # Some templates have H10 as a literal 0 and formula starts at H11.
+            if total_price_formula:
+                _set_cell_formula(cell_by_col("H"), total_price_formula)
 
             # Ensure <c> elements are sorted by column (Excel can drop values otherwise)
             _sort_row_cells_in_place(new_row)
