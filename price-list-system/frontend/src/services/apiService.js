@@ -76,7 +76,9 @@ export async function fetchLists() {
 export async function generateList(listName, orderSizeCode) {
   const token = await getIdToken()
 
-  const response = await fetchWithRetry(`${API_BASE_URL}/generate-list`, {
+  const response = await fetchWithRetry(
+    `${API_BASE_URL}/generate-list`,
+    {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -86,7 +88,15 @@ export async function generateList(listName, orderSizeCode) {
       list_name: listName,
       order_size_code: orderSizeCode,
     }),
-  })
+    },
+    {
+      // This endpoint can legitimately take a while (SellerCloud + Excel generation).
+      // Keep it comfortably above typical cold-start + processing time.
+      timeoutMs: 180000,
+      retries: 1,
+      retryDelayMs: 1500,
+    }
+  )
 
   const rawText = await response.text()
 

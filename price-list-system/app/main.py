@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
+import requests
 import os
 
 from app.firestore_lists import (
@@ -188,6 +189,10 @@ def generate_list(payload: GenerateListRequest, user=Depends(verify_firebase_tok
             "message": "List generated successfully"
         }
 
+    except requests.exceptions.Timeout as e:
+        raise HTTPException(status_code=504, detail=str(e))
+    except requests.exceptions.RequestException as e:
+        raise HTTPException(status_code=502, detail=f"Error comunicándose con SellerCloud: {e}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

@@ -1,6 +1,8 @@
 import os
 import requests
 
+DEFAULT_TIMEOUT = (10, 60)  # (connect, read) seconds
+
 TENANT_ID = os.getenv("MS_TENANT_ID")
 CLIENT_ID = os.getenv("MS_CLIENT_ID")
 CLIENT_SECRET = os.getenv("MS_CLIENT_SECRET")
@@ -20,7 +22,7 @@ def get_graph_token():
         "grant_type": "client_credentials"
     }
 
-    response = requests.post(url, data=data)
+    response = requests.post(url, data=data, timeout=DEFAULT_TIMEOUT)
 
     if response.status_code != 200:
         raise Exception(f"Error obteniendo token Graph: {response.text}")
@@ -41,7 +43,7 @@ def upload_file_to_sharepoint(file_bytes: bytes, final_name: str) -> str:
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     }
 
-    response = requests.put(upload_url, headers=headers, data=file_bytes)
+    response = requests.put(upload_url, headers=headers, data=file_bytes, timeout=DEFAULT_TIMEOUT)
 
     if response.status_code not in [200, 201]:
         raise Exception(f"Error subiendo archivo a SharePoint: {response.text}")
@@ -62,7 +64,7 @@ def download_file_from_sharepoint(final_name: str) -> bytes:
         "Authorization": f"Bearer {token}",
     }
 
-    response = requests.get(download_url, headers=headers)
+    response = requests.get(download_url, headers=headers, timeout=DEFAULT_TIMEOUT)
 
     if response.status_code != 200:
         raise Exception(f"Error descargando archivo desde SharePoint: {response.text}")

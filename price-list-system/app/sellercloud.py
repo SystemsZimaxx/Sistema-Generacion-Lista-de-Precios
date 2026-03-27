@@ -4,6 +4,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from app.config import *
 
+DEFAULT_TIMEOUT = (10, 60)  # (connect, read) seconds
+
 BASE_URL = os.getenv("SELLERCLOUD_BASE_URL")
 
 
@@ -17,7 +19,7 @@ def get_token():
         "client_secret": SELLERCLOUD_CLIENT_SECRET
     }
 
-    response = requests.post(url, json=payload)
+    response = requests.post(url, json=payload, timeout=DEFAULT_TIMEOUT)
 
     if response.status_code != 200:
         raise Exception(f"Error obteniendo token: {response.text}")
@@ -32,7 +34,7 @@ def get_saved_views(token):
         "Authorization": f"Bearer {token}"
     }
     
-    response = requests.get(url, headers=headers)
+    response = requests.get(url, headers=headers, timeout=DEFAULT_TIMEOUT)
     
     if response.status_code != 200:
         raise Exception(f"Error obteniendo vistas: {response.text}")
@@ -53,7 +55,7 @@ def get_products(token):
         "pageSize": 250
     }
 
-    response = requests.get(url, headers=headers, params=params)
+    response = requests.get(url, headers=headers, params=params, timeout=DEFAULT_TIMEOUT)
 
     if response.status_code != 200:
         raise Exception(f"Error obteniendo productos: {response.text}")
@@ -79,7 +81,10 @@ def get_all_products(token, view_id, max_pages: int = 100):
             "pageNumber": page,
             "pageSize": 50  # SellerCloud hard-limits this to 50
         }
-        resp = requests.get(url, headers=headers, params=params)
+        try:
+            resp = requests.get(url, headers=headers, params=params, timeout=DEFAULT_TIMEOUT)
+        except requests.exceptions.Timeout as e:
+            raise requests.exceptions.Timeout(f"Timeout consultando SellerCloud (página {page})") from e
         if resp.status_code != 200:
             print(f"Error en página {page}: {resp.text}")
             return []
