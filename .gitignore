@@ -2,7 +2,10 @@ venv/
 __pycache__/
 *.pyc
 .env
-*.xlsx
 temp_exports/
 secrets/
+
+# Excel
+*.xlsx
+!price-list-system/app/templates/*.xlsx
 firebase-service-account.json
