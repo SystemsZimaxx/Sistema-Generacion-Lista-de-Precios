@@ -13,6 +13,48 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 15000) => {
   }
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const fetchWithRetry = async (
+  url,
+  options = {},
+  {
+    timeoutMs = 30000,
+    retries = 1,
+    retryDelayMs = 1500,
+    retryOnStatuses = [502, 503, 504],
+  } = {}
+) => {
+  let lastError = null
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await fetchWithTimeout(url, options, timeoutMs)
+
+      if (retryOnStatuses.includes(response.status) && attempt < retries) {
+        await sleep(retryDelayMs)
+        continue
+      }
+
+      return response
+    } catch (err) {
+      lastError = err
+
+      // Network/CORS failures and aborts show up as a rejected fetch.
+      const isRetryableError = err?.name === 'AbortError' || err instanceof TypeError
+
+      if (isRetryableError && attempt < retries) {
+        await sleep(retryDelayMs)
+        continue
+      }
+
+      throw err
+    }
+  }
+
+  throw lastError || new Error('Request failed')
+}
+
 export async function fetchLists() {
   const token = await getIdToken()
 
@@ -34,7 +76,7 @@ export async function fetchLists() {
 export async function generateList(listName, orderSizeCode) {
   const token = await getIdToken()
 
-  const response = await fetch(`${API_BASE_URL}/generate-list`, {
+  const response = await fetchWithRetry(`${API_BASE_URL}/generate-list`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -47,14 +89,19 @@ export async function generateList(listName, orderSizeCode) {
   })
 
   const rawText = await response.text()
-  console.log('STATUS:', response.status)
-  console.log('RAW:', rawText)
 
   let data = null
-  try {
-    data = rawText ? JSON.parse(rawText) : null
-  } catch {
-    throw new Error(`Respuesta no válida del backend: ${rawText}`)
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText)
+    } catch {
+      // Non-JSON error pages (e.g. proxies) can happen on cold start.
+      // If the request reached the backend and still isn't JSON, surface a readable message.
+      if (!response.ok) {
+        throw new Error('No se pudo generar la lista (respuesta no válida del servidor)')
+      }
+      throw new Error('Respuesta no válida del backend')
+    }
   }
 
   if (!response.ok) {
