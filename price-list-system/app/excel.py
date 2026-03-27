@@ -52,38 +52,21 @@ def _generate_from_template(
     except Exception:
         pass
 
-    header_row = _find_header_row(ws)
-    if not header_row:
-        raise Exception("No se encontró la fila de encabezados (UPC) en la plantilla")
-
-    header_map: dict[str, int] = {}
-    last_col = 0
-    for col in range(1, 200):
-        header_val = ws.cell(row=header_row, column=col).value
-        if header_val is None and col > 12:
-            break
-        norm = _normalize_header(header_val)
-        if norm:
-            header_map[norm] = col
-            last_col = max(last_col, col)
-
-    if last_col == 0:
-        raise Exception("La plantilla no tiene encabezados detectables")
-
-    upc_col = header_map.get("upc")
-    sku_col = header_map.get("sku")
-    brand_col = header_map.get("brand")
-    title_col = header_map.get("title product") or header_map.get("title")
-    price_col = header_map.get("price")
-    type_col = header_map.get("type")
-    qty_col = header_map.get("qty") or header_map.get("quantity")
-    total_col = header_map.get("total price") or header_map.get("total")
-
-    if not upc_col or not sku_col or not title_col or not price_col:
-        raise Exception("La plantilla no contiene columnas requeridas (UPC, Sku, Title Product, price)")
-
-    start_row = header_row + 1
+    # Layout fijo para la plantilla (según tu formato):
+    # Encabezados en fila 9, datos desde fila 10.
+    header_row = 9
+    start_row = 10
     template_row = start_row
+    # Columnas A-H:
+    upc_col = 1   # A
+    sku_col = 2   # B
+    brand_col = 3 # C
+    title_col = 4 # D
+    price_col = 5 # E
+    type_col = 6  # F
+    qty_col = 7   # G
+    total_col = 8 # H
+    last_col = 8
 
     for i, item in enumerate(data):
         row_num = start_row + i
@@ -98,25 +81,20 @@ def _generate_from_template(
 
         ws.cell(row=row_num, column=upc_col, value=item.get("UPC"))
         ws.cell(row=row_num, column=sku_col, value=item.get("Sku"))
-        if brand_col:
-            ws.cell(row=row_num, column=brand_col, value=item.get("Brand"))
+        ws.cell(row=row_num, column=brand_col, value=item.get("Brand"))
         ws.cell(row=row_num, column=title_col, value=item.get("Title Product"))
         ws.cell(row=row_num, column=price_col, value=item.get("price"))
 
-        if type_col:
-            ws.cell(row=row_num, column=type_col, value=item.get("Type") or "Available")
+        ws.cell(row=row_num, column=type_col, value=item.get("Type") or "Available")
+        ws.cell(row=row_num, column=qty_col, value="")
 
-        if qty_col:
-            ws.cell(row=row_num, column=qty_col, value="")
-
-        if total_col and qty_col and price_col:
-            qty_letter = get_column_letter(qty_col)
-            price_letter = get_column_letter(price_col)
-            ws.cell(
-                row=row_num,
-                column=total_col,
-                value=f'=IF({qty_letter}{row_num}="","",{qty_letter}{row_num}*{price_letter}{row_num})',
-            )
+        qty_letter = get_column_letter(qty_col)
+        price_letter = get_column_letter(price_col)
+        ws.cell(
+            row=row_num,
+            column=total_col,
+            value=f'=IF({qty_letter}{row_num}="","",{qty_letter}{row_num}*{price_letter}{row_num})',
+        )
 
     last_data_row = max(start_row, start_row + len(data) - 1)
     last_col_letter = get_column_letter(last_col)
@@ -124,20 +102,19 @@ def _generate_from_template(
     ws.freeze_panes = f"A{start_row}"
     ws.auto_filter.ref = f"A{header_row}:{last_col_letter}{last_data_row}"
 
-    if qty_col:
-        qty_validation = DataValidation(
-            type="whole",
-            operator="greaterThanOrEqual",
-            formula1="0",
-            allow_blank=True,
-        )
-        qty_validation.prompt = "Ingrese una cantidad numérica mayor o igual a 0."
-        qty_validation.promptTitle = "Cantidad"
-        qty_validation.error = "Solo se permiten números enteros mayores o iguales a 0."
-        qty_validation.errorTitle = "Valor inválido"
-        ws.add_data_validation(qty_validation)
-        qty_letter = get_column_letter(qty_col)
-        qty_validation.add(f"{qty_letter}{start_row}:{qty_letter}{last_data_row}")
+    qty_validation = DataValidation(
+        type="whole",
+        operator="greaterThanOrEqual",
+        formula1="0",
+        allow_blank=True,
+    )
+    qty_validation.prompt = "Ingrese una cantidad numérica mayor o igual a 0."
+    qty_validation.promptTitle = "Cantidad"
+    qty_validation.error = "Solo se permiten números enteros mayores o iguales a 0."
+    qty_validation.errorTitle = "Valor inválido"
+    ws.add_data_validation(qty_validation)
+    qty_letter = get_column_letter(qty_col)
+    qty_validation.add(f"{qty_letter}{start_row}:{qty_letter}{last_data_row}")
 
     output = BytesIO()
     wb.save(output)
