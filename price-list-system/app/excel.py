@@ -470,8 +470,18 @@ def _generate_from_template_zip(
             try:
                 si_count = len(shared_strings_root.findall(_qname(SPREADSHEETML_NS, "si")))
                 shared_strings_root.attrib["uniqueCount"] = str(si_count)
-                # 'count' is number of string references; setting it to si_count is safe/coherent.
-                shared_strings_root.attrib["count"] = str(si_count)
+                # 'count' is total number of string references across the workbook.
+                # This workbook has a single sheet; count all cells with t='s' in that sheet.
+                ref_count = 0
+                for cell_el in root.findall(f".//{_qname(SPREADSHEETML_NS, 'c')}"):
+                    if cell_el.attrib.get("t") == "s":
+                        ref_count += 1
+                # Never decrease count below existing template value
+                try:
+                    existing_count = int(shared_strings_root.attrib.get("count", "0"))
+                except Exception:
+                    existing_count = 0
+                shared_strings_root.attrib["count"] = str(max(existing_count, ref_count))
             except Exception:
                 pass
             patched_shared_strings = ET.tostring(shared_strings_root, encoding="utf-8", xml_declaration=True)
