@@ -1,6 +1,10 @@
 import os
 from copy import copy
+import copy as pycopy
 from io import BytesIO
+import zipfile
+import xml.etree.ElementTree as ET
+from typing import Optional
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -10,6 +14,10 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from app.storage import save_file
 
 DEFAULT_TEMPLATE_FILENAME = "US Wholesale - Plantilla.xlsx"
+
+SPREADSHEETML_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+OFFICEDOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
 def _normalize_header(value) -> str:
@@ -36,6 +44,269 @@ def _copy_cell_style(src, dst):
     dst.alignment = copy(src.alignment)
 
 
+def _qname(ns: str, tag: str) -> str:
+    return f"{{{ns}}}{tag}"
+
+
+def _sheet_xml_path_from_template(template_bytes: bytes, preferred_sheet_name: Optional[str] = None) -> str:
+    with zipfile.ZipFile(BytesIO(template_bytes), "r") as zin:
+        workbook_xml = zin.read("xl/workbook.xml")
+        rels_xml = zin.read("xl/_rels/workbook.xml.rels")
+
+    wb_root = ET.fromstring(workbook_xml)
+    sheets_el = wb_root.find(_qname(SPREADSHEETML_NS, "sheets"))
+    if sheets_el is None:
+        return "xl/worksheets/sheet1.xml"
+
+    sheet_el = None
+    if preferred_sheet_name:
+        for s in sheets_el.findall(_qname(SPREADSHEETML_NS, "sheet")):
+            if s.attrib.get("name") == preferred_sheet_name:
+                sheet_el = s
+                break
+
+    if sheet_el is None:
+        sheet_el = sheets_el.find(_qname(SPREADSHEETML_NS, "sheet"))
+    if sheet_el is None:
+        return "xl/worksheets/sheet1.xml"
+
+    rid = sheet_el.attrib.get(f"{{{OFFICEDOC_REL_NS}}}id")
+    if not rid:
+        return "xl/worksheets/sheet1.xml"
+
+    rel_root = ET.fromstring(rels_xml)
+    for rel in rel_root.findall(_qname(REL_NS, "Relationship")):
+        if rel.attrib.get("Id") == rid:
+            target = rel.attrib.get("Target")
+            if not target:
+                break
+            # Targets are relative to xl/
+            if target.startswith("/"):
+                target = target.lstrip("/")
+            if not target.startswith("xl/"):
+                return f"xl/{target}"
+            return target
+
+    return "xl/worksheets/sheet1.xml"
+
+
+def _set_cell_inline_str(cell_el: ET.Element, text: str):
+    # Remove formula/value nodes
+    for child in list(cell_el):
+        if child.tag in (_qname(SPREADSHEETML_NS, "f"), _qname(SPREADSHEETML_NS, "v"), _qname(SPREADSHEETML_NS, "is")):
+            cell_el.remove(child)
+
+    cell_el.attrib["t"] = "inlineStr"
+    is_el = ET.SubElement(cell_el, _qname(SPREADSHEETML_NS, "is"))
+    t_el = ET.SubElement(is_el, _qname(SPREADSHEETML_NS, "t"))
+    # Preserve leading/trailing spaces
+    if text and (text[0].isspace() or text[-1].isspace()):
+        t_el.attrib[_qname("http://www.w3.org/XML/1998/namespace", "space")] = "preserve"
+    t_el.text = text
+
+
+def _set_cell_number(cell_el: ET.Element, number_value):
+    for child in list(cell_el):
+        if child.tag in (_qname(SPREADSHEETML_NS, "f"), _qname(SPREADSHEETML_NS, "v"), _qname(SPREADSHEETML_NS, "is")):
+            cell_el.remove(child)
+
+    if "t" in cell_el.attrib:
+        del cell_el.attrib["t"]
+    v_el = ET.SubElement(cell_el, _qname(SPREADSHEETML_NS, "v"))
+    v_el.text = str(number_value)
+
+
+def _generate_from_template_zip(
+    template_path: str,
+    data,
+    file_name: str,
+    list_title: str,
+    user_identifier: str,
+):
+    # Read bytes and patch only sheet XML, keeping the rest of the template intact.
+    with open(template_path, "rb") as f:
+        template_bytes = f.read()
+
+    sheet_xml_path = _sheet_xml_path_from_template(template_bytes, preferred_sheet_name="Price List")
+
+    in_mem = BytesIO(template_bytes)
+    out_mem = BytesIO()
+
+    with zipfile.ZipFile(in_mem, "r") as zin, zipfile.ZipFile(out_mem, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        # Preload & patch workbook rels to remove calcChain reference (avoids "Libro reparado")
+        workbook_rels_path = "xl/_rels/workbook.xml.rels"
+        workbook_rels_xml = zin.read(workbook_rels_path)
+        rel_root = ET.fromstring(workbook_rels_xml)
+        calc_chain_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain"
+        for rel in list(rel_root.findall(_qname(REL_NS, "Relationship"))):
+            if rel.attrib.get("Type") == calc_chain_type:
+                rel_root.remove(rel)
+        patched_workbook_rels = ET.tostring(rel_root, encoding="utf-8", xml_declaration=True)
+
+        # Patch the sheet XML
+        sheet_xml = zin.read(sheet_xml_path)
+        root = ET.fromstring(sheet_xml)
+        sheet_data = root.find(_qname(SPREADSHEETML_NS, "sheetData"))
+        if sheet_data is None:
+            raise Exception("La plantilla no contiene sheetData")
+
+        # Optional: update title cell (commonly merged across A7:H7 in the template)
+        try:
+            title_row_num = 7
+            # find or create row 7
+            title_row_el = None
+            for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
+                if row_el.attrib.get("r") == str(title_row_num):
+                    title_row_el = row_el
+                    break
+            if title_row_el is None:
+                title_row_el = ET.Element(_qname(SPREADSHEETML_NS, "row"), {"r": str(title_row_num)})
+                inserted = False
+                for idx, existing_row in enumerate(list(sheet_data.findall(_qname(SPREADSHEETML_NS, "row")))):
+                    r = existing_row.attrib.get("r")
+                    if r and r.isdigit() and int(r) > title_row_num:
+                        sheet_data.insert(idx, title_row_el)
+                        inserted = True
+                        break
+                if not inserted:
+                    sheet_data.append(title_row_el)
+
+            title_cell = None
+            for c in title_row_el.findall(_qname(SPREADSHEETML_NS, "c")):
+                if c.attrib.get("r") == f"A{title_row_num}":
+                    title_cell = c
+                    break
+            if title_cell is None:
+                title_cell = ET.Element(_qname(SPREADSHEETML_NS, "c"), {"r": f"A{title_row_num}"})
+                title_row_el.append(title_cell)
+            _set_cell_inline_str(title_cell, str(list_title))
+        except Exception:
+            pass
+
+        header_row = 9
+        start_row = 10
+        last_col = 8  # A-H
+
+        # Find template row 10
+        template_row_el = None
+        for row_el in sheet_data.findall(_qname(SPREADSHEETML_NS, "row")):
+            if row_el.attrib.get("r") == str(start_row):
+                template_row_el = row_el
+                break
+        if template_row_el is None:
+            raise Exception("La plantilla debe tener una fila 10 formateada (fila modelo)")
+
+        # Build a map of cell elements by column for the template row
+        def build_cell_map(row_el: ET.Element, row_num: int):
+            cell_map = {}
+            for cell_el in row_el.findall(_qname(SPREADSHEETML_NS, "c")):
+                r = cell_el.attrib.get("r", "")
+                if not r:
+                    continue
+                col_letters = "".join([ch for ch in r if ch.isalpha()])
+                cell_map[col_letters] = cell_el
+            return cell_map
+
+        template_cell_map = build_cell_map(template_row_el, start_row)
+
+        # Remove any existing data rows below 10 (to avoid duplications when regenerating)
+        for row_el in list(sheet_data.findall(_qname(SPREADSHEETML_NS, "row"))):
+            r = row_el.attrib.get("r")
+            if r and r.isdigit() and int(r) >= start_row:
+                sheet_data.remove(row_el)
+
+        # Re-add rows: clone from template row for each item
+        for i, item in enumerate(data):
+            row_num = start_row + i
+            new_row = pycopy.deepcopy(template_row_el)
+            new_row.attrib["r"] = str(row_num)
+
+            # Update cell refs for the new row
+            for cell_el in new_row.findall(_qname(SPREADSHEETML_NS, "c")):
+                r = cell_el.attrib.get("r", "")
+                if not r:
+                    continue
+                col_letters = "".join([ch for ch in r if ch.isalpha()])
+                cell_el.attrib["r"] = f"{col_letters}{row_num}"
+
+            # Ensure columns A-H exist by cloning missing cells from template
+            existing = {
+                "".join([ch for ch in (c.attrib.get("r", "") or "") if ch.isalpha()])
+                for c in new_row.findall(_qname(SPREADSHEETML_NS, "c"))
+            }
+            for col_idx in range(1, last_col + 1):
+                col_letters = get_column_letter(col_idx)
+                if col_letters in existing:
+                    continue
+                template_cell = template_cell_map.get(col_letters)
+                if template_cell is not None:
+                    cloned = pycopy.deepcopy(template_cell)
+                    cloned.attrib["r"] = f"{col_letters}{row_num}"
+                    new_row.append(cloned)
+                else:
+                    # Create a minimal cell if the template row didn't include it.
+                    new_cell = ET.Element(_qname(SPREADSHEETML_NS, "c"), {"r": f"{col_letters}{row_num}"})
+                    new_row.append(new_cell)
+
+            # Set values (A-F). Leave G (Qty) empty and keep H formula/style from template.
+            upc = item.get("UPC") or ""
+            sku = item.get("Sku") or ""
+            brand = item.get("Brand") or ""
+            title = item.get("Title Product") or ""
+            price = item.get("price")
+            type_val = item.get("Type") or "Available"
+
+            # helper to find a cell by column
+            def cell_by_col(col_letters: str):
+                for c in new_row.findall(_qname(SPREADSHEETML_NS, "c")):
+                    r = c.attrib.get("r", "")
+                    if r.startswith(col_letters):
+                        return c
+                # As a fallback, create the cell
+                c = ET.Element(_qname(SPREADSHEETML_NS, "c"), {"r": f"{col_letters}{row_num}"})
+                new_row.append(c)
+                return c
+
+            _set_cell_inline_str(cell_by_col("A"), str(upc))
+            _set_cell_inline_str(cell_by_col("B"), str(sku))
+            _set_cell_inline_str(cell_by_col("C"), str(brand))
+            _set_cell_inline_str(cell_by_col("D"), str(title))
+            if price is None or price == "":
+                _set_cell_inline_str(cell_by_col("E"), "")
+            else:
+                _set_cell_number(cell_by_col("E"), price)
+            _set_cell_inline_str(cell_by_col("F"), str(type_val))
+            _set_cell_inline_str(cell_by_col("G"), "")
+
+            sheet_data.append(new_row)
+
+        last_data_row = max(start_row, start_row + len(data) - 1)
+
+        # Update autofilter if present
+        auto_filter = root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
+        if auto_filter is not None:
+            auto_filter.attrib["ref"] = f"A{header_row}:H{last_data_row}"
+
+        # Write zip: copy everything, replace patched parts
+        for info in zin.infolist():
+            name = info.filename
+            if name == "xl/calcChain.xml":
+                continue
+            if name == workbook_rels_path:
+                zout.writestr(name, patched_workbook_rels)
+                continue
+            if name == sheet_xml_path:
+                patched_sheet = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+                zout.writestr(name, patched_sheet)
+                continue
+            zout.writestr(info, zin.read(name))
+
+    out_mem.seek(0)
+    file_bytes = out_mem.read()
+    file_path, final_name = save_file(file_bytes, file_name, user_identifier)
+    return file_path, final_name
+
+
 def _generate_from_template(
     template_path: str,
     data,
@@ -43,147 +314,28 @@ def _generate_from_template(
     list_title: str,
     user_identifier: str,
 ):
-    wb = load_workbook(template_path)
-    ws = wb.active
-
-    # Optional: update title/subtitle if the template uses these positions
-    try:
-        ws["A7"].value = list_title
-    except Exception:
-        pass
-
-    # Layout fijo para la plantilla (según tu formato):
-    # Encabezados en fila 9, datos desde fila 10.
-    header_row = 9
-    start_row = 10
-    template_row = start_row
-    # Columnas A-H:
-    upc_col = 1   # A
-    sku_col = 2   # B
-    brand_col = 3 # C
-    title_col = 4 # D
-    price_col = 5 # E
-    type_col = 6  # F
-    qty_col = 7   # G
-    total_col = 8 # H
-    last_col = 8
-
-    for i, item in enumerate(data):
-        row_num = start_row + i
-
-        if row_num != template_row:
-            ws.row_dimensions[row_num].height = ws.row_dimensions[template_row].height
-            for col in range(1, last_col + 1):
-                _copy_cell_style(
-                    ws.cell(row=template_row, column=col),
-                    ws.cell(row=row_num, column=col),
-                )
-
-        ws.cell(row=row_num, column=upc_col, value=item.get("UPC"))
-        ws.cell(row=row_num, column=sku_col, value=item.get("Sku"))
-        ws.cell(row=row_num, column=brand_col, value=item.get("Brand"))
-        ws.cell(row=row_num, column=title_col, value=item.get("Title Product"))
-        ws.cell(row=row_num, column=price_col, value=item.get("price"))
-
-        ws.cell(row=row_num, column=type_col, value=item.get("Type") or "Available")
-        ws.cell(row=row_num, column=qty_col, value="")
-
-        qty_letter = get_column_letter(qty_col)
-        price_letter = get_column_letter(price_col)
-        ws.cell(
-            row=row_num,
-            column=total_col,
-            value=f'=IF({qty_letter}{row_num}="","",{qty_letter}{row_num}*{price_letter}{row_num})',
-        )
-
-    last_data_row = max(start_row, start_row + len(data) - 1)
-    last_col_letter = get_column_letter(last_col)
-
-    ws.freeze_panes = f"A{start_row}"
-    ws.auto_filter.ref = f"A{header_row}:{last_col_letter}{last_data_row}"
-
-    qty_validation = DataValidation(
-        type="whole",
-        operator="greaterThanOrEqual",
-        formula1="0",
-        allow_blank=True,
-    )
-    qty_validation.prompt = "Ingrese una cantidad numérica mayor o igual a 0."
-    qty_validation.promptTitle = "Cantidad"
-    qty_validation.error = "Solo se permiten números enteros mayores o iguales a 0."
-    qty_validation.errorTitle = "Valor inválido"
-    ws.add_data_validation(qty_validation)
-    qty_letter = get_column_letter(qty_col)
-    qty_validation.add(f"{qty_letter}{start_row}:{qty_letter}{last_data_row}")
-
-    output = BytesIO()
-    wb.save(output)
-    output.seek(0)
-
-    file_bytes = output.read()
-    file_path, final_name = save_file(file_bytes, file_name, user_identifier)
-    return file_path, final_name
+    # We avoid re-saving the template with openpyxl because it can break tables/refs/images.
+    return _generate_from_template_zip(template_path, data, file_name, list_title, user_identifier)
 
 
-def _generate_from_scratch(data, file_name: str, list_title: str, user_identifier: str):
+def _generate_from_scratch(
+    data,
+    file_name: str,
+    list_title: str,
+    user_identifier: str,
+):
     wb = Workbook()
     ws = wb.active
     ws.title = "Price List"
 
-    bold_font = Font(bold=True)
-    title_font = Font(bold=True, size=14)
-    subtitle_font = Font(italic=True, size=11)
-    header_font = Font(bold=True, color="FFFFFF")
-    center = Alignment(horizontal="center", vertical="center")
-    left = Alignment(horizontal="left", vertical="center")
-    header_fill = PatternFill("solid", fgColor="1F4E78")
-    soft_fill = PatternFill("solid", fgColor="D9EAF7")
-    thin = Side(style="thin", color="D9D9D9")
-    border = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-    ws["A2"] = "Zimaxx Inc,"
-    ws["A3"] = "8251 NW 66 St, Miami, FL 33166"
-    ws["A4"] = "Phone: (786) 245 5605"
-    ws["A5"] = "sales@zimaxx.com"
-
-    ws["F1"] = "Resumen de Compra"
-    ws["F2"] = "Available"
-    ws["G2"] = 0
-    ws["F3"] = "Flash Sale"
-    ws["G3"] = 0
-    ws["F4"] = "SubTotal"
-    ws["G4"] = "=SUMIFS(H10:H10000,F10:F10000,\"Available\")"
-    ws["F5"] = "Pre Order"
-    ws["G5"] = 0
-    ws["F6"] = "Total General"
-    ws["G6"] = "=SUM(H10:H10000)"
-
-    for cell in ["F1", "F2", "F3", "F4", "F5", "F6"]:
-        ws[cell].font = bold_font
-    for cell in ["F1", "F2", "F3", "F4", "F5", "F6", "G2", "G3", "G4", "G5", "G6"]:
-        ws[cell].fill = soft_fill
-        ws[cell].border = border
-
-    ws["G4"].number_format = "$#,##0.00"
-    ws["G6"].number_format = "$#,##0.00"
-
-    ws["A7"] = list_title
-    ws["A8"] = "(Pre-Order 3 units per model)"
-    ws["A7"].font = title_font
-    ws["A8"].font = subtitle_font
-
+    ws["A1"] = list_title
     headers = ["UPC", "Sku", "Brand", "Title Product", "price", "Type", "Qty", "Total Price"]
-    header_row = 9
-
     for col_num, header in enumerate(headers, 1):
-        cell = ws.cell(row=header_row, column=col_num, value=header)
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = center
-        cell.border = border
+        ws.cell(row=2, column=col_num, value=header)
 
-    start_row = 10
-    for row_num, item in enumerate(data, start=start_row):
+    start_row = 3
+    for i, item in enumerate(data):
+        row_num = start_row + i
         ws.cell(row=row_num, column=1, value=item.get("UPC"))
         ws.cell(row=row_num, column=2, value=item.get("Sku"))
         ws.cell(row=row_num, column=3, value=item.get("Brand"))
@@ -193,61 +345,9 @@ def _generate_from_scratch(data, file_name: str, list_title: str, user_identifie
         ws.cell(row=row_num, column=7, value="")
         ws.cell(row=row_num, column=8, value=f'=IF(G{row_num}="","",G{row_num}*E{row_num})')
 
-        for col_num in range(1, 9):
-            cell = ws.cell(row=row_num, column=col_num)
-            cell.border = border
-            cell.alignment = left if col_num != 7 else center
-
-        ws.cell(row=row_num, column=5).number_format = "$#,##0.00"
-        ws.cell(row=row_num, column=8).number_format = "$#,##0.00"
-
-    last_data_row = max(start_row, start_row + len(data) - 1)
-    total_row = last_data_row + 2
-
-    ws.cell(row=total_row, column=7, value="Grand Total").font = bold_font
-    ws.cell(row=total_row, column=7).fill = soft_fill
-    ws.cell(row=total_row, column=7).border = border
-    ws.cell(row=total_row, column=7).alignment = center
-
-    ws.cell(row=total_row, column=8, value=f"=SUM(H{start_row}:H{last_data_row})")
-    ws.cell(row=total_row, column=8).font = bold_font
-    ws.cell(row=total_row, column=8).fill = soft_fill
-    ws.cell(row=total_row, column=8).border = border
-    ws.cell(row=total_row, column=8).number_format = "$#,##0.00"
-
-    widths = {
-        "A": 18,
-        "B": 24,
-        "C": 18,
-        "D": 55,
-        "E": 12,
-        "F": 14,
-        "G": 10,
-        "H": 14,
-    }
-    for col, width in widths.items():
-        ws.column_dimensions[col].width = width
-
-    ws.freeze_panes = "A10"
-    ws.auto_filter.ref = f"A9:H{last_data_row}"
-
-    qty_validation = DataValidation(
-        type="whole",
-        operator="greaterThanOrEqual",
-        formula1="0",
-        allow_blank=True,
-    )
-    qty_validation.prompt = "Ingrese una cantidad numérica mayor o igual a 0."
-    qty_validation.promptTitle = "Cantidad"
-    qty_validation.error = "Solo se permiten números enteros mayores o iguales a 0."
-    qty_validation.errorTitle = "Valor inválido"
-    ws.add_data_validation(qty_validation)
-    qty_validation.add(f"G{start_row}:G{last_data_row}")
-
     output = BytesIO()
     wb.save(output)
     output.seek(0)
-
     file_bytes = output.read()
     file_path, final_name = save_file(file_bytes, file_name, user_identifier)
     return file_path, final_name
