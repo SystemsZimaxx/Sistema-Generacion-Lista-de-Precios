@@ -19,6 +19,9 @@ SPREADSHEETML_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 OFFICEDOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
+ET.register_namespace("", SPREADSHEETML_NS)
+ET.register_namespace("r", OFFICEDOC_REL_NS)
+
 
 def _normalize_header(value) -> str:
     if value is None:
@@ -223,6 +226,8 @@ def _generate_from_template_zip(
         if sheet_data is None:
             raise Exception("La plantilla no contiene sheetData")
 
+        print(f"[EXCEL-TEMPLATE] Using sheet xml: {sheet_xml_path}")
+
         # Optional: update title cell (commonly merged across A7:H7 in the template)
         try:
             title_row_num = 7
@@ -372,10 +377,38 @@ def _generate_from_template_zip(
 
         last_data_row = max(start_row, start_row + len(data) - 1)
 
+        print(f"[EXCEL-TEMPLATE] Wrote {len(data)} rows. last_data_row={last_data_row}")
+
+        # Update worksheet dimension to avoid Excel Online weirdness
+        dim_el = root.find(_qname(SPREADSHEETML_NS, "dimension"))
+        if dim_el is not None:
+            # Keep columns up to L (12) since template uses spans 1:12
+            dim_el.attrib["ref"] = f"A1:L{max(9, last_data_row)}"
+
         # Update autofilter if present
         auto_filter = root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
         if auto_filter is not None:
             auto_filter.attrib["ref"] = f"A{header_row}:H{last_data_row}"
+
+        # Update table range + clear filters (table1.xml) if present
+        table1_path = "xl/tables/table1.xml"
+        patched_table1 = None
+        if table1_path in zin.namelist():
+            try:
+                table_xml = zin.read(table1_path)
+                table_root = ET.fromstring(table_xml)
+                table_root.attrib["ref"] = f"A{header_row}:H{last_data_row}"
+
+                table_af = table_root.find(_qname(SPREADSHEETML_NS, "autoFilter"))
+                if table_af is not None:
+                    table_af.attrib["ref"] = f"A{header_row}:H{last_data_row}"
+                    for fc in list(table_af.findall(_qname(SPREADSHEETML_NS, "filterColumn"))):
+                        table_af.remove(fc)
+
+                patched_table1 = ET.tostring(table_root, encoding="utf-8", xml_declaration=True)
+                print(f"[EXCEL-TEMPLATE] Patched table range: A{header_row}:H{last_data_row}")
+            except Exception as e:
+                print(f"[EXCEL-TEMPLATE] Could not patch table1.xml: {e}")
 
         # Prepare patched sharedStrings (if used)
         patched_shared_strings = None
@@ -389,6 +422,9 @@ def _generate_from_template_zip(
                 continue
             if name == workbook_rels_path:
                 zout.writestr(name, patched_workbook_rels)
+                continue
+            if name == table1_path and patched_table1 is not None:
+                zout.writestr(name, patched_table1)
                 continue
             if name == shared_strings_path and patched_shared_strings is not None:
                 zout.writestr(name, patched_shared_strings)
