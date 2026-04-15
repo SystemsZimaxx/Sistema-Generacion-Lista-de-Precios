@@ -2,8 +2,10 @@ venv/
 __pycache__/
 *.pyc
 .env
+*.env
 temp_exports/
 secrets/
+price-list-system/.env
 
 # Excel
 *.xlsx
